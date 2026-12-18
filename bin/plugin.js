@@ -46,10 +46,11 @@
 // lives with the process; while no sensor tile is on screen only the cheap
 // hidden heartbeat runs (60s).
 //
-// Debug log: D:\AI\hermes\cache\scratch\hwinfosensors-plugin-debug.log
-// (transitions + errors go to both the file and the app log; per-cycle
-// renders are never logged - it would spam. imgSkips on the tick line proves
-// the dedupe is working.)
+// Debug log: %APPDATA%\Elgato\StreamDeck\hwinfosensors-debug.log, override with
+// HWINFOSensors_DEBUG_LOG. Writes are guarded: an unwritable location silently
+// disables debug logging, it never breaks the plugin. (Transitions + errors go
+// to both the file and the app log; per-cycle renders are never logged - it
+// would spam. imgSkips on the tick line proves the dedupe is working.)
 
 import { execFile } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
@@ -60,7 +61,10 @@ import {
   parseCpuVendor, parseGpuVendors, normalizeSettings,
 } from './tile-render.mjs';
 
-const DEBUG_LOG = 'D:/AI/hermes/cache/scratch/hwinfosensors-plugin-debug.log';
+const DEBUG_LOG = process.env.HWINFOSensors_DEBUG_LOG
+  || ((process.platform === 'win32' && process.env.APPDATA)
+    ? process.env.APPDATA + '\\Elgato\\StreamDeck\\hwinfosensors-debug.log'
+    : '/tmp/hwinfosensors-debug.log');
 function dbg(msg) {
   try { appendFileSync(DEBUG_LOG, new Date().toISOString() + ' | ' + msg + '\n'); } catch (e) { /* never break */ }
 }

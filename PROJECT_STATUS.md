@@ -25,6 +25,12 @@ scheme paths, schema-clean setSettings frames) and on the physical deck
 (restart kept all six tile colors byte-identical; the debug log shows
 `scheme="custom"` on all six legacy tiles).
 
+**v1.2.0.1 (2026-12-18 ~03:06 ET):** debug-log portability, from the pre-push hygiene audit —
+the debug log now defaults to `%APPDATA%\Elgato\StreamDeck\hwinfosensors-debug.log`
+(override: `HWINFOSensors_DEBUG_LOG`; guarded writes, silently disabled if the location is
+unwritable), so the public code carries no machine-specific paths. Deployed + verified live:
+module-loaded line, 6/6 willAppear `scheme="custom"`, imgSkips=0, profile settings byte-intact.
+
 **Previous — v1.1.0.1 hotfix (2026-12-18):** the first real gear-session
 broke the MEM tile (sensor switch → ERROR; "Reset to defaults" then wiped
 the tile's identity). Two root causes, both fixed: (1) **didReceiveSettings
@@ -71,7 +77,7 @@ intentional renderer changes.
 - Settings schema: `defaultSettings()` in `bin/tile-render.mjs` is the single source of truth; the profile manifest may store numeric strings as JSON numbers (the app normalizes) — every consumer must `parseInt`/coerce, never strict-compare strings.
 - Inspector renderer is GENERATED — never hand-edit `ui/tile-render-classic.js`; the staleness/parity test fails on drift.
 - Plugin deploy loop on the owner's machine: full installed-dir backup → kill Stream Deck app → **verify process count = 0** → copy → restart → verify the `module loaded (renderer …)` debug line + zero crash-loop lines + deck capture.
-- This workspace's owner-side detail (backups index, tuning dials, phase plan + decision log) lives outside the repo: `D:\AI\tools\streamdeck-plugins\README.md`, `PLAN-inspector.md`, and `D:\AI\experience\STATE.md`.
+- Owner-side detail (backups index, tuning dials, phase plan + decision log, handoff state) lives outside the repo, in the owner's private workspace.
 
 ## Pitfalls (hard-won; full detail in the workspace skill `stream-deck-plugins`)
 
@@ -91,6 +97,6 @@ intentional renderer changes.
 | Poller / OFFLINE state machine / inventory | `bin/plugin.js` (`POLL_INTERVAL_MS`, `buildSensorInventory()`, `onSendToPlugin()`) |
 | Inspector UI | `ui/inspector.html` + generated `ui/tile-render-classic.js` |
 | Live per-tile settings (owner machine) | `%APPDATA%\Elgato\StreamDeck\ProfilesV3\<profile>\Profiles\<page>\manifest.json` |
-| Backups index + tuning dials (owner workspace) | `D:\AI\tools\streamdeck-plugins\README.md` |
-| Phase plan + decision log | `D:\AI\tools\streamdeck-plugins\PLAN-inspector.md` |
-| Handoff state | `D:\AI\experience\STATE.md` |
+| Backups index + tuning dials | owner private workspace (outside repo) |
+| Phase plan + decision log | owner private workspace (outside repo) |
+| Handoff state | owner private workspace (outside repo) |
