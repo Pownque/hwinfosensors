@@ -45,7 +45,9 @@ owner's MEM tile was restored from the pre-inspector manifest backup.
 Measured cost (v1.1.0.0 baseline): **0.234% of one core /
 0.015% of total CPU** (16 threads) with six tiles visible at the 2 s cadence;
 ≤0.05% one-core when HWiNFO64 is offline; near-zero when tiles are hidden
-(60 s heartbeat).
+(60 s heartbeat). v1.2.0.x post-deploy sanity sample (60 s): StreamDeck.exe
+process total **0.806% one core / 0.0503% total** — no regression; the scheme
+code adds no timers (one-shot cached registry reads).
 
 ## Run / verify
 
