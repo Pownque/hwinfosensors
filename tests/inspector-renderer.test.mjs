@@ -85,10 +85,16 @@ test('renderOffline is byte-identical (golden: mem)', () => {
   assert.equal(classic.renderOffline(s), esm.renderOffline(s));
 });
 
-test('defaultSettings + valueTextOf agree', () => {
+test('defaultSettings + valueTextOf + settingsFromSettingsPush agree (ESM <-> classic)', () => {
   assert.deepEqual({ ...classic.defaultSettings() }, esm.defaultSettings());
   assert.equal(classic.valueTextOf({ lastSensorValue: '29.2GB' }), '29.2GB');
-  assert.equal(classic.valueTextOf({}), 'ERROR');
+  // v1.1.0.1 semantics: configured-but-missing => ERROR; unconfigured => NO SENSOR.
+  assert.equal(classic.valueTextOf({ settings: { sensor: 'X' } }), 'ERROR');
+  assert.equal(classic.valueTextOf({}), 'NO SENSOR');
+  assert.equal(classic.valueTextOf({}), esm.valueTextOf({}));
+  const push = { controller: 'Keypad', settings: { sensor: 'S', title: 'T' } };
+  assert.deepEqual({ ...classic.settingsFromSettingsPush(push) }, esm.settingsFromSettingsPush(push));
+  assert.equal(classic.settingsFromSettingsPush({ controller: 'Keypad' }), esm.settingsFromSettingsPush({ controller: 'Keypad' }));
 });
 
 test('generated file on disk is fresh (staleness gate)', () => {

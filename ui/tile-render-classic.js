@@ -94,6 +94,23 @@ function defaultSettings() {
   };
 }
 
+// The app's didReceiveSettings NESTS the settings object under
+// payload.settings (the SDK's own cache reads ev.payload.settings the same
+// way — see @elgato/streamdeck dist/actions/service.js). Assigning the
+// WRAPPER instead of the nested object silently reverts every knob to its
+// default — sensor '' => the tile flips to NO SENSOR/ERROR on the first
+// inspector edit (owner-hit 2026-12-18, v1.1.0.0). Accept both shapes;
+// return null when the event carries no settings at all so the caller can
+// fall back to getSettings().
+function settingsFromSettingsPush(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  if (payload.settings && typeof payload.settings === 'object') return payload.settings;
+  // Wrapper keys present but no settings object => nothing usable; caller
+  // must fall back. Otherwise treat the payload itself as flat settings.
+  if ('controller' in payload || 'coordinates' in payload || 'isInMultiAction' in payload) return null;
+  return payload;
+}
+
 // ------------------------------------------------------------- text layout
 
 // Baseline y for a text block. Numeric settings are direct baseline
@@ -322,10 +339,16 @@ function renderOffline(settings) {
   return dataUri(svg);
 }
 
-// Value-string resolver: the last successfully formatted display, or ERROR
-// when the sensor is absent/failed (never a stale guess).
+// Value-string resolver: the last successfully formatted display, or an
+// honest failure marker (never a stale guess). Two distinct failure modes:
+// sensor CONFIGURED but absent/failed => ERROR; tile never configured
+// (sensor '') => NO SENSOR, which points the owner at the gear icon instead
+// of implying something broke (owner-hit 2026-12-18: a wiped tile showed a
+// bare ERROR with no clue where to go from there).
 function valueTextOf(rec) {
-  return rec?.lastSensorValue ?? 'ERROR';
+  if (rec && rec.lastSensorValue !== undefined) return rec.lastSensorValue;
+  const sensor = rec && rec.settings && rec.settings.sensor;
+  return sensor ? 'ERROR' : 'NO SENSOR';
 }
 
   globalThis.TileRender = Object.freeze({
@@ -333,6 +356,7 @@ function valueTextOf(rec) {
     TILE,
     GRAPH_SAMPLES,
     defaultSettings,
+    settingsFromSettingsPush,
     baselineY,
     repairDegree,
     parseVsbOutput,

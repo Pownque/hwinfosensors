@@ -26,8 +26,11 @@
 // (divisor/unit/decimals) that adapts any sensor type — MB->GB memory, %,
 // °C, raw counts, boolean. The retired mirror schema's profile settings are
 // mapped key-by-key by tools/streamdeck-plugins/settings-migration.mjs.
-// v1 ships WITHOUT a property inspector (owner-approved tradeoff): editing
-// a tile's sensor = profile edit, or ask for an inspector later.
+// v1.1.0.0 added the property inspector (gear icon); v1.1.0.1 fixed the
+// didReceiveSettings wire-format read (the app nests settings under
+// payload.settings — assigning the wrapper reverted every knob to default,
+// flipping tiles to ERROR on the first inspector edit) and replaced the
+// inspector's destructive "Reset to defaults" with revert-to-session-open.
 //
 // Polling: one cycle per POLL_INTERVAL_MS (2 s, owner-tuned) while any tile
 // is visible - process check every cycle, registry read only when online.
@@ -46,8 +49,8 @@ import { execFile } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { streamDeck, SingletonAction, action } from '@elgato/streamdeck';
 import {
-  RENDERER_VERSION, defaultSettings, parseVsbOutput, findSensor, formatValue,
-  GraphBuffer, renderTile, renderOffline, valueTextOf,
+  RENDERER_VERSION, defaultSettings, settingsFromSettingsPush, parseVsbOutput,
+  findSensor, formatValue, GraphBuffer, renderTile, renderOffline, valueTextOf,
 } from './tile-render.mjs';
 
 const DEBUG_LOG = 'D:/AI/hermes/cache/scratch/hwinfosensors-plugin-debug.log';
@@ -327,8 +330,27 @@ class SensorAction extends SingletonAction {
   async onDidReceiveSettings(ev) {
     const rec = recs.get(ev.action.id);
     if (!rec) return;
-    rec.settings = Object.assign(defaultSettings(), ev.payload ?? await rec.action.getSettings());
-    dbg('settings updated for action ' + rec.action.id);
+    // Wire format: the app NESTS settings under ev.payload.settings (the
+    // SDK's own cache reads ev.payload.settings the same way). v1.1.0.0
+    // assigned ev.payload itself — copying the wrapper (controller /
+    // coordinates / isInMultiAction) and reverting every knob to default —
+    // so the FIRST inspector edit flipped tiles to ERROR (owner-hit
+    // 2026-12-18). settingsFromSettingsPush accepts both shapes; when the
+    // event carries no settings, fall back to getSettings() (bounded) and
+    // keep the current record on failure — never erase on uncertainty.
+    let incoming = settingsFromSettingsPush(ev.payload);
+    if (!incoming) {
+      try {
+        incoming = await withTimeout(rec.action.getSettings(), 5000, 'getSettings');
+      } catch (e) {
+        dbg('settings push: getSettings fallback failed (keeping current): ' + ((e && e.message) || e));
+        return;
+      }
+    }
+    rec.settings = Object.assign(defaultSettings(), incoming);
+    dbg('settings updated for action ' + rec.action.id +
+      ' sensor=' + JSON.stringify(rec.settings.sensor) +
+      ' title=' + JSON.stringify(rec.settings.title));
     if (rec.visible) {
       const running = await hwinfoRunning();
       const vsb = running === false ? null : await readVsb();

@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
   RENDERER_VERSION, TILE, GRAPH_SAMPLES,
-  defaultSettings, baselineY, repairDegree, parseVsbOutput, findSensor,
+  defaultSettings, settingsFromSettingsPush, baselineY, repairDegree,
+  parseVsbOutput, findSensor,
   isBooleanSensor, unitFromFormatted, formatValue, GraphBuffer,
   renderTile, renderOffline, valueTextOf, decodeDataUri,
 } from '../bin/tile-render.mjs';
@@ -251,11 +252,35 @@ test('renderOffline: title kept, OFFLINE in offlineColor, no graph', () => {
   assert.ok(!svg.includes('<path'));
 });
 
-test('valueTextOf: last display, else ERROR (never a stale guess)', () => {
+test('valueTextOf: last display, else ERROR (configured) / NO SENSOR (unconfigured)', () => {
   assert.equal(valueTextOf({ lastSensorValue: '29.1GB' }), '29.1GB');
-  assert.equal(valueTextOf({ lastSensorValue: undefined }), 'ERROR');
-  assert.equal(valueTextOf({}), 'ERROR');
-  assert.equal(valueTextOf(null), 'ERROR');
+  // Sensor configured but absent from the registry => ERROR (never a stale guess).
+  assert.equal(valueTextOf({ settings: { sensor: 'CPU Total' } }), 'ERROR');
+  assert.equal(valueTextOf({ settings: { sensor: '' } }), 'NO SENSOR');
+  // No record / no settings at all => NO SENSOR (points at the gear icon).
+  assert.equal(valueTextOf({}), 'NO SENSOR');
+  assert.equal(valueTextOf(null), 'NO SENSOR');
+});
+
+test('settingsFromSettingsPush: nested payload.settings is the settings (app wire format)', () => {
+  // The real app nests settings under payload.settings (SDK service.js reads
+  // ev.payload.settings the same way). Assigning the WRAPPER reverts every
+  // knob to default — the v1.1.0.0 owner-hit this function exists to prevent.
+  const inner = { sensor: 'Physical Memory Used', title: 'MEM' };
+  const push = {
+    controller: 'Keypad', coordinates: { column: 2, row: 1 },
+    isInMultiAction: false, settings: inner,
+  };
+  assert.equal(settingsFromSettingsPush(push), inner);
+});
+
+test('settingsFromSettingsPush: flat payload passes through; wrapper-without-settings is null', () => {
+  const flat = { sensor: 'GPU Temperature', title: 'Temp' };
+  assert.equal(settingsFromSettingsPush(flat), flat);
+  assert.equal(settingsFromSettingsPush({ controller: 'Keypad', coordinates: { column: 0, row: 0 } }), null);
+  assert.equal(settingsFromSettingsPush(null), null);
+  assert.equal(settingsFromSettingsPush(undefined), null);
+  assert.equal(settingsFromSettingsPush('nonsense'), null);
 });
 
 // ---------------------------------------------------------------- goldens
@@ -276,8 +301,15 @@ test('golden: temperature tile with graph', () => {
   golden('temp-live', decodeDataUri(renderTile(TEMP, '60\u00B0', warmed(60, 0, 100))));
 });
 
-test('golden: ERROR tile (sensor missing)', () => {
-  golden('error-live', decodeDataUri(renderTile(ERR, valueTextOf({}), new GraphBuffer())));
+test('golden: ERROR tile (sensor configured, value missing)', () => {
+  // Configured sensor absent from the registry => ERROR. (The v1.1.0.0
+  // semantics put an UNCONFIGURED tile here too; that case now reads
+  // NO SENSOR and has its own golden below.)
+  golden('error-live', decodeDataUri(renderTile(ERR, valueTextOf({ settings: ERR }), new GraphBuffer())));
+});
+
+test('golden: NO SENSOR tile (never configured — points at the gear icon)', () => {
+  golden('no-sensor-live', decodeDataUri(renderTile(S(), valueTextOf({}), new GraphBuffer())));
 });
 
 test('golden: graph-off tile', () => {

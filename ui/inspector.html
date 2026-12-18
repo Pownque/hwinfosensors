@@ -150,7 +150,8 @@
     </div>
 
     <div class="row">
-        <button type="button" id="btnReset" class="pbtn">Reset to defaults</button>
+        <button type="button" id="btnReset" class="pbtn"
+                title="Restore the settings as they were when this inspector opened">Revert changes</button>
         <span class="version" id="verLabel"></span>
     </div>
 
@@ -165,6 +166,13 @@
             let sampleMap = new Map();   // sensor label -> {label, value, sample, raw}
             let offlineMode = false;
             let online = null;           // null = unknown yet
+            // Persisted settings as FIRST SEEN this inspector session — the
+            // target for "Revert changes". Resetting to generic DEFAULTS is
+            // destructive for a configured tile (sensor '' => a faceless
+            // NO SENSOR tile; owner-hit 2026-12-18: Reset wiped the MEM
+            // tile's identity). Null = no settings received yet (standalone
+            // page) — revert falls back to DEFAULTS there.
+            let sessionSnapshot = null;
 
             const $ = (id) => document.getElementById(id);
             const els = {
@@ -204,11 +212,18 @@
                 // (shadow DOM): drive the component's value property, not
                 // sel.options. If the option isn't rendered yet this is a
                 // no-op; onUiMessage re-runs this when the list arrives.
+                // Guarded like applyDraftToControls: component events fired
+                // by a programmatic .value set must not read back as user
+                // edits (the onUiMessage path calls this OUTSIDE the outer
+                // applying window — own guard so nested calls stay correct).
                 const sel = els.sensor;
                 if (!sel) return;
                 const want = draft.sensor || '';
                 if (!want) return;
+                const outer = applying;
+                if (!outer) applying = true;
                 try { sel.value = want; } catch (e) { /* settles on next render */ }
+                finally { if (!outer) applying = false; }
             }
 
             // Programmatic updates must not be mistaken for user edits: component
@@ -345,7 +360,12 @@
                 renderPreview();
             });
             $('btnReset').addEventListener('click', () => {
-                draft = Object.assign({}, DEFAULTS);
+                // Revert = restore the persisted settings as they were when
+                // this inspector session opened (undo everything edited here)
+                // — NOT generic defaults, which would strip the tile's sensor
+                // and title and leave a faceless NO SENSOR tile.
+                const base = sessionSnapshot || DEFAULTS;
+                draft = Object.assign({}, DEFAULTS, base);
                 applyDraftToControls();
                 renderPreview();
                 persist();
@@ -383,6 +403,7 @@
             function onSettings(t) {
                 const s = t && t.payload && t.payload.settings;
                 if (!s || typeof s !== 'object') return;
+                if (!sessionSnapshot) sessionSnapshot = Object.assign({}, s);
                 draft = Object.assign({}, DEFAULTS, s);
                 applyDraftToControls();
                 renderPreview();

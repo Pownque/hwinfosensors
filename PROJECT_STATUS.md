@@ -1,16 +1,30 @@
 # PROJECT_STATUS — HWiNFO Sensor Tiles (Stream Deck)
 
-**Snapshot (2026-12-18):** v1.1.0.0 — clean-room renderer (`RENDERER_VERSION =
-cleanroom-1.0.0`) + point-and-click property inspector, deployed and verified on
-the owner's deck (Stream Deck MK.2, app 7.6.1, 6 tiles: VRAM/MEM/Temp×2/GPU/CPU).
-42/42 tests green. Measured cost: **0.234% of one core / 0.015% of total CPU**
-(16 threads) with six tiles visible at the 2 s cadence; ≤0.05% one-core when
-HWiNFO64 is offline; near-zero when tiles are hidden (60 s heartbeat).
+**Snapshot (2026-12-18):** v1.1.0.1 — hotfix on the v1.1.0.0 clean-room build
+(`RENDERER_VERSION = cleanroom-1.0.0`): the first real gear-session broke the
+MEM tile (sensor switch → ERROR; "Reset to defaults" then wiped the tile's
+identity). Two root causes, both fixed:
+1. **didReceiveSettings wire format** — the app nests settings under
+   `ev.payload.settings` (the SDK's own cache reads it that way); the plugin
+   assigned the WRAPPER, reverting every knob to default on the first
+   inspector edit. Fixed via `settingsFromSettingsPush()` (shape-safe,
+   unit-tested) + a bounded `getSettings()` fallback + sensor/title in the
+   settings-update debug line.
+2. **Destructive Reset** — "Reset to defaults" wrote generic defaults
+   (`sensor: ''`, `title: ''`) onto a configured tile. Replaced with
+   **"Revert changes"**: restores the persisted settings as first seen when
+   the inspector session opened. Unconfigured tiles now read **NO SENSOR**
+   (points at the gear) instead of a bare ERROR.
+The owner's MEM tile was restored from the pre-inspector manifest backup.
+45/45 tests green. Measured cost (v1.1.0.0 baseline): **0.234% of one core /
+0.015% of total CPU** (16 threads) with six tiles visible at the 2 s cadence;
+≤0.05% one-core when HWiNFO64 is offline; near-zero when tiles are hidden
+(60 s heartbeat).
 
 ## Run / verify
 
 ```
-node --test tests/tile-render.test.mjs tests/inspector-renderer.test.mjs   # 42 tests, ~60 ms
+node --test tests/tile-render.test.mjs tests/inspector-renderer.test.mjs   # 45 tests, ~60 ms
 node scripts/make-inspector-renderer.mjs                                   # regen ui/tile-render-classic.js after renderer changes
 node --check bin/plugin.js                                                 # syntax gate (runtime needs the SDK)
 ```
@@ -21,9 +35,14 @@ intentional renderer changes.
 
 ## Open items (owner gates — nothing ships without them)
 
-1. **Physical deck confirmation** — colors/text baselines are judged on the device, not in captures.
-2. **Gear-click confirmation** — open a tile's property inspector in the Stream Deck app; the sensor dropdown must populate while HWiNFO64 runs.
-3. **GO for public push** — this repo is staged locally only; no remote exists, nothing has been pushed.
+1. **Physical deck confirmation** — PASSED 2026-12-18 ("looks good … for now";
+   refinement possible later, resolution doesn't justify fine-tuning).
+2. **Gear-click confirmation** — the first real gear session FOUND TWO BUGS
+   (see snapshot above; fixed in v1.1.0.1). Owner re-test of the full gear
+   loop (switch sensor → tile follows; switch back; Revert changes) PENDING.
+3. **GO for public push** — HELD by the owner 2026-12-18: fix the errors
+   found in gear testing and re-test before publishing. This repo is staged
+   locally only; no remote exists, nothing has been pushed.
 
 ## Continuation conventions
 
