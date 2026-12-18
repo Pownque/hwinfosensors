@@ -31,6 +31,12 @@
 // payload.settings — assigning the wrapper reverted every knob to default,
 // flipping tiles to ERROR on the first inspector edit) and replaced the
 // inspector's destructive "Reset to defaults" with revert-to-session-open.
+// v1.2.0.0 adds vendor-aware color schemes (owner ask): the plugin detects
+// CPU/GPU vendors from the registry (once, promise-cached) and the inspector
+// offers graph palettes per hardware family — AMD CPU red / Intel CPU blue /
+// NVIDIA GPU green / AMD GPU crimson / Memory purple. Settings persisted
+// before the colorScheme field existed normalize to 'custom': existing tiles
+// are never repainted without the owner asking.
 //
 // Polling: one cycle per POLL_INTERVAL_MS (2 s, owner-tuned) while any tile
 // is visible - process check every cycle, registry read only when online.
@@ -51,6 +57,7 @@ import { streamDeck, SingletonAction, action } from '@elgato/streamdeck';
 import {
   RENDERER_VERSION, defaultSettings, settingsFromSettingsPush, parseVsbOutput,
   findSensor, formatValue, GraphBuffer, renderTile, renderOffline, valueTextOf,
+  parseCpuVendor, parseGpuVendors, normalizeSettings,
 } from './tile-render.mjs';
 
 const DEBUG_LOG = 'D:/AI/hermes/cache/scratch/hwinfosensors-plugin-debug.log';
@@ -93,6 +100,35 @@ function readVsb() {
   });
 }
 
+// --- hardware vendor detection (v1.2.0.0, color schemes) --------------------
+// One-shot + promise-cached (concurrent inspector opens share the probes):
+// CPU vendor from the processor key, GPU vendors from the display-adapter
+// class DriverDesc scan (multi-GPU systems yield every vendor, registry
+// order). Failure => null/[] => the inspector auto-applies no scheme (never
+// guess). Parsing lives in tile-render.mjs (unit-tested); the probes mirror
+// readVsb (execFile, windowsHide, bounded timeout).
+let vendorProbe = null;
+function detectVendors() {
+  if (!vendorProbe) {
+    const cpuP = new Promise((resolve) => {
+      execFile('reg.exe', ['query', 'HKLM\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0', '/v', 'VendorIdentifier'],
+        { windowsHide: true, timeout: 4000 },
+        (err, stdout) => resolve(err ? null : parseCpuVendor(String(stdout || ''))));
+    });
+    const gpuP = new Promise((resolve) => {
+      execFile('reg.exe', ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}', '/s', '/v', 'DriverDesc'],
+        { windowsHide: true, timeout: 8000 },
+        (err, stdout) => resolve(err ? null : parseGpuVendors(String(stdout || ''))));
+    });
+    vendorProbe = Promise.all([cpuP, gpuP]).then(([cpuVendor, gpuVendors]) => {
+      const v = { cpuVendor: cpuVendor || null, gpuVendors: gpuVendors || [] };
+      dbg('vendors: cpu=' + v.cpuVendor + ' gpus=[' + v.gpuVendors.join(',') + ']');
+      return v;
+    });
+  }
+  return vendorProbe;
+}
+
 // --- property inspector: on-demand sensor inventory -------------------------
 // The inspector's sensor dropdown (ui/inspector.html, sdpi-components
 // datasource protocol) asks via sendToPlugin {event:'populateSensorList'}
@@ -102,10 +138,11 @@ function readVsb() {
 // current registry. Never lie on failure: registry read failure => empty
 // list + stale flag (the inspector shows its own hint, never fake sensors).
 async function buildSensorInventory() {
+  const vendors = await detectVendors();
   const running = await hwinfoRunning();
-  if (running === false) return { offline: true, items: [] };
+  if (running === false) return { offline: true, items: [], vendors };
   const vsb = running === true ? await readVsb() : null;
-  if (!vsb) return { offline: false, stale: true, items: [] };
+  if (!vsb) return { offline: false, stale: true, items: [], vendors };
   const items = [];
   const seen = new Set();
   for (const [name, value] of vsb.byName) {
@@ -119,7 +156,7 @@ async function buildSensorInventory() {
     seen.add(value);
     items.push({ label: value, value, sample: formatted, raw });
   }
-  return { offline: false, items };
+  return { offline: false, items, vendors };
 }
 
 // --- per-action records (keyed by action.id; graph history survives page
@@ -284,12 +321,13 @@ class SensorAction extends SingletonAction {
     // Bounded + caught: a settings-read timeout must not skip the resync
     // below or the poller start at the end of this handler.
     try {
-      rec.settings = Object.assign(defaultSettings(), await withTimeout(rec.action.getSettings(), 5000, 'getSettings'));
+      rec.settings = normalizeSettings(await withTimeout(rec.action.getSettings(), 5000, 'getSettings'));
     } catch (e) {
       dbg('willAppear getSettings failed (using defaults): ' + ((e && e.message) || e));
     }
     dbg('willAppear: action ' + rec.action.id + ' sensor=' +
-      JSON.stringify(rec.settings.sensor) + ' title=' + JSON.stringify(rec.settings.title));
+      JSON.stringify(rec.settings.sensor) + ' title=' + JSON.stringify(rec.settings.title) +
+      ' scheme=' + JSON.stringify(rec.settings.colorScheme));
     // Immediate resync (first paint): process + registry checked NOW so the
     // first frame is never stale (same rule as the IR tile's willAppear).
     const running = await hwinfoRunning();
@@ -347,10 +385,11 @@ class SensorAction extends SingletonAction {
         return;
       }
     }
-    rec.settings = Object.assign(defaultSettings(), incoming);
+    rec.settings = normalizeSettings(incoming);
     dbg('settings updated for action ' + rec.action.id +
       ' sensor=' + JSON.stringify(rec.settings.sensor) +
-      ' title=' + JSON.stringify(rec.settings.title));
+      ' title=' + JSON.stringify(rec.settings.title) +
+      ' scheme=' + JSON.stringify(rec.settings.colorScheme));
     if (rec.visible) {
       const running = await hwinfoRunning();
       const vsb = running === false ? null : await readVsb();
@@ -367,11 +406,14 @@ class SensorAction extends SingletonAction {
     const p = ev.payload ?? {};
     if (p.event !== 'populateSensorList') return;
     const inv = await buildSensorInventory();
+    const v = inv.vendors || { cpuVendor: null, gpuVendors: [] };
     dbg('inspector: populateSensorList -> ' + inv.items.length + ' sensor(s), offline=' +
-      inv.offline + (inv.stale ? ', stale registry read' : ''));
+      inv.offline + (inv.stale ? ', stale registry read' : '') +
+      ', cpu=' + v.cpuVendor + ', gpus=[' + v.gpuVendors.join(',') + ']');
     try {
       await streamDeck.ui.sendToPropertyInspector({
         event: 'populateSensorList', items: inv.items, offline: inv.offline, stale: !!inv.stale,
+        cpuVendor: v.cpuVendor, gpuVendors: v.gpuVendors,
       });
     } catch (e) {
       dbg('inspector: sendToPropertyInspector failed: ' + ((e && e.message) || e));

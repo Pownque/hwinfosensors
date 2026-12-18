@@ -36,7 +36,7 @@
 // No SDK / no child_process here: pure functions, unit-testable in isolation
 // (tests/tile-render.test.mjs — run `node --test tests/` from the plugin dir).
 
-const RENDERER_VERSION = 'cleanroom-1.0.0';
+const RENDERER_VERSION = 'cleanroom-1.1.0';
 const TILE = 144;
 const GRAPH_SAMPLES = 73; // ~2.4 min of history at the 2 s poll cadence
 
@@ -91,6 +91,12 @@ function defaultSettings() {
     decimals: '0',         // fractional digits shown
     divisor: '1',          // e.g. 1024 for MB -> GiB
     unit: '',              // '' = take the unit token from HWiNFO's formatted value
+    // color scheme (v1.2.0.0): 'auto' follows the selected sensor's detected
+    // vendor (AMD CPU red / Intel CPU blue / NVIDIA GPU green / AMD GPU crimson /
+    // Memory purple); a named scheme pins the palette; 'custom' = hand-picked
+    // colors, never auto-overwritten. Settings persisted before this field
+    // existed normalize to 'custom' — see normalizeSettings().
+    colorScheme: 'auto',
   };
 }
 
@@ -109,6 +115,126 @@ function settingsFromSettingsPush(payload) {
   // must fall back. Otherwise treat the payload itself as flat settings.
   if ('controller' in payload || 'coordinates' in payload || 'isInMultiAction' in payload) return null;
   return payload;
+}
+
+// ------------------------------------------------------- color schemes (v1.2.0.0)
+// Vendor-aware default palettes (owner ask 2026-12-18): tiles should read as
+// their hardware's family at a glance — AMD CPU red, Intel CPU blue, NVIDIA
+// GPU green, AMD GPU a crimson red DISTINCT from the CPU red (so an AMD CPU +
+// AMD GPU user can tell the tiles apart by color alone), Memory purple.
+// Palettes touch graph fill + graph line only: title/value stay white,
+// OFFLINE text stays red in every scheme (owner rule), background stays black.
+// The AMD-CPU, NVIDIA-GPU and Memory palettes ARE the owner's live tile
+// colors (profile manifest 2026-12-18); AMD-GPU is the same dark-fill/bright-
+// line recipe hue-shifted to crimson; Intel-CPU uses the owner-approved light
+// blue (#4da6ff, the HWiNFO-toggle blue) on a dark navy fill.
+const COLOR_SCHEMES = {
+  'intel-cpu':  { label: 'Intel CPU',  graphColor: '#002851', graphHighlightColor: '#4da6ff' },
+  'amd-cpu':    { label: 'AMD CPU',    graphColor: '#510e00', graphHighlightColor: '#9e2000' },
+  'nvidia-gpu': { label: 'NVIDIA GPU', graphColor: '#005128', graphHighlightColor: '#2fb000' },
+  'amd-gpu':    { label: 'AMD GPU',    graphColor: '#510014', graphHighlightColor: '#9e0030' },
+  'memory':     { label: 'Memory',     graphColor: '#3f0051', graphHighlightColor: '#9e009e' },
+};
+
+// Pure parsers for the two registry reads vendor detection needs (the execFile
+// probes live in plugin.js; parsing lives here so it is unit-testable):
+//   CPU:    HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0\VendorIdentifier
+//   GPU(s): display-adapter class DriverDesc entries (multi-GPU => one vendor
+//           per adapter, registry order — e.g. ['amd', 'nvidia'] on a Ryzen box
+//           with a Radeon iGPU + an RTX dGPU)
+function parseCpuVendor(regOutput) {
+  const m = /VendorIdentifier\s+REG_SZ\s+(\S+)/i.exec(String(regOutput ?? ''));
+  if (!m) return null;
+  const v = m[1].toLowerCase();
+  if (v.includes('intel')) return 'intel';
+  if (v.includes('amd')) return 'amd';
+  return null;
+}
+
+function parseGpuVendors(regOutput) {
+  const out = [];
+  const seen = new Set();
+  for (const m of String(regOutput ?? '').matchAll(/DriverDesc\s+REG_SZ\s+(.+)/gi)) {
+    const d = m[1].toLowerCase();
+    let vendor = null;
+    if (d.includes('nvidia') || d.includes('geforce')) vendor = 'nvidia';
+    else if (d.includes('radeon') || d.includes('amd') || d.includes('advanced micro')) vendor = 'amd';
+    else if (d.includes('intel')) vendor = 'intel';
+    if (vendor && !seen.has(vendor)) { seen.add(vendor); out.push(vendor); }
+  }
+  return out;
+}
+
+// Classify a sensor label into a scheme. Category order: GPU before Memory
+// ("GPU Memory Usage" is VRAM — it follows the GPU vendor), Memory before CPU.
+// Label vendor hints beat system detection; system detection is the fallback.
+// With multiple GPUs the discrete vendors win (nvidia > amd > intel): generic
+// VSB "GPU ..." labels point at the primary/3D adapter. No detection => no
+// scheme — never guess; the tile simply keeps whatever colors it has.
+function classifySensor(label, vendors) {
+  const s = String(label ?? '');
+  const lower = s.toLowerCase();
+  const v = vendors && typeof vendors === 'object' ? vendors : {};
+  let category = null;
+  if (/gpu|d3d|vulkan|opengl|geforce|radeon/.test(lower)) category = 'gpu';
+  else if (/memory|\bram\b/.test(lower)) category = 'memory';
+  else if (/cpu|tctl|tdie|\bcore\b|ryzen|xeon/.test(lower)) category = 'cpu';
+  if (!category) return { category: null, vendor: null, scheme: null };
+
+  let vendor = null;
+  if (category === 'memory') {
+    // vendor-agnostic: system memory is always the Memory scheme
+  } else if (category === 'cpu') {
+    if (/ryzen|amd|threadripper|epyc/.test(lower)) vendor = 'amd';
+    else if (/intel|xeon|pentium|celeron|core\s*i[3579]/.test(lower)) vendor = 'intel';
+    else vendor = v.cpuVendor || null;
+  } else {
+    if (/geforce|rtx|gtx|quadro|nvidia/.test(lower)) vendor = 'nvidia';
+    else if (/radeon|\brx\s?\d|\bamd\b/.test(lower)) vendor = 'amd';
+    else {
+      const list = Array.isArray(v.gpuVendors) ? v.gpuVendors : [];
+      vendor = list.includes('nvidia') ? 'nvidia'
+        : list.includes('amd') ? 'amd'
+        : list.includes('intel') ? 'intel'
+        : null;
+    }
+  }
+
+  let scheme = null;
+  if (category === 'memory') scheme = 'memory';
+  else if (vendor) scheme = vendor + '-' + category;   // 'amd-cpu', 'nvidia-gpu', ...
+  // Intel GPUs have no palette in the owner-specified set => scheme stays null.
+  if (scheme && !COLOR_SCHEMES[scheme]) scheme = null;
+  return { category, vendor, scheme };
+}
+
+// Graph-color patch for a scheme (colors only — never touches colorScheme, so
+// 'auto' mode can apply a detected palette without pinning it). Unknown => null.
+function schemePatch(schemeKey) {
+  const c = COLOR_SCHEMES[schemeKey];
+  if (!c) return null;
+  return { graphColor: c.graphColor, graphHighlightColor: c.graphHighlightColor };
+}
+
+// Full scheme application: patch + pin colorScheme to the named scheme. Pure
+// (returns a copy); unknown scheme => null.
+function applyScheme(settings, schemeKey) {
+  const patch = schemePatch(schemeKey);
+  if (!patch) return null;
+  return Object.assign({}, settings, patch, { colorScheme: schemeKey });
+}
+
+// Settings merge with legacy compatibility: settings persisted BEFORE the
+// colorScheme field existed carry the owner's hand-tuned colors — normalizing
+// them to 'auto' would let a sensor re-selection repaint a tile nobody asked
+// to repaint. Non-empty settings without colorScheme => 'custom' (the stored
+// colors stay authoritative); empty/fresh => 'auto' (new tiles get the
+// vendor-aware defaults).
+function normalizeSettings(incoming) {
+  const src = incoming && typeof incoming === 'object' ? incoming : {};
+  const merged = Object.assign(defaultSettings(), src);
+  if (Object.keys(src).length > 0 && !('colorScheme' in src)) merged.colorScheme = 'custom';
+  return merged;
 }
 
 // ------------------------------------------------------------- text layout
@@ -357,6 +483,13 @@ function valueTextOf(rec) {
     GRAPH_SAMPLES,
     defaultSettings,
     settingsFromSettingsPush,
+    COLOR_SCHEMES,
+    parseCpuVendor,
+    parseGpuVendors,
+    classifySensor,
+    schemePatch,
+    applyScheme,
+    normalizeSettings,
     baselineY,
     repairDegree,
     parseVsbOutput,

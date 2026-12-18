@@ -1,22 +1,42 @@
 # PROJECT_STATUS — HWiNFO Sensor Tiles (Stream Deck)
 
-**Snapshot (2026-12-18):** v1.1.0.1 — hotfix on the v1.1.0.0 clean-room build
-(`RENDERER_VERSION = cleanroom-1.0.0`): the first real gear-session broke the
-MEM tile (sensor switch → ERROR; "Reset to defaults" then wiped the tile's
-identity). Two root causes, both fixed:
-1. **didReceiveSettings wire format** — the app nests settings under
-   `ev.payload.settings` (the SDK's own cache reads it that way); the plugin
-   assigned the WRAPPER, reverting every knob to default on the first
-   inspector edit. Fixed via `settingsFromSettingsPush()` (shape-safe,
-   unit-tested) + a bounded `getSettings()` fallback + sensor/title in the
-   settings-update debug line.
-2. **Destructive Reset** — "Reset to defaults" wrote generic defaults
-   (`sensor: ''`, `title: ''`) onto a configured tile. Replaced with
-   **"Revert changes"**: restores the persisted settings as first seen when
-   the inspector session opened. Unconfigured tiles now read **NO SENSOR**
-   (points at the gear) instead of a bare ERROR.
-The owner's MEM tile was restored from the pre-inspector manifest backup.
-45/45 tests green. Measured cost (v1.1.0.0 baseline): **0.234% of one core /
+**Snapshot (2026-12-18):** v1.2.0.0 — vendor-aware color schemes (owner ask),
+on top of the v1.1.0.1 hotfix (`RENDERER_VERSION = cleanroom-1.1.0`):
+- **Registry vendor detection** (one-shot, promise-cached): CPU from
+  `VendorIdentifier`, GPU vendors from the display-adapter class
+  `DriverDesc` scan — multi-GPU systems yield every vendor, and the
+  discrete vendor (nvidia > amd > intel) wins for generic "GPU ..." labels.
+- **Five palettes** in `COLOR_SCHEMES` (graph fill + line only — OFFLINE
+  stays red in every scheme, title/value stay white): Intel CPU blue,
+  AMD CPU red, NVIDIA GPU green, AMD GPU crimson (deliberately distinct
+  from the CPU red so an AMD-CPU + AMD-GPU owner can tell the tile families
+  apart by color alone), Memory purple. The AMD-CPU / NVIDIA-GPU / Memory
+  palettes ARE the owner's live tile colors.
+- **Inspector**: "Color scheme" select on the Graph tab (Auto / named /
+  Custom) + a detection note under the sensor select. Auto follows the
+  picked sensor; hand-editing a graph color switches to Custom; a named
+  scheme pins it.
+- **Legacy safety**: settings persisted before the `colorScheme` field
+  existed normalize to `'custom'` (`normalizeSettings()`) — existing tiles
+  are never repainted without the owner asking. Fresh tiles default to
+  `'auto'`.
+54/54 tests green; verified headless (WS harness + browser drive: all nine
+scheme paths, schema-clean setSettings frames) and on the physical deck
+(restart kept all six tile colors byte-identical; the debug log shows
+`scheme="custom"` on all six legacy tiles).
+
+**Previous — v1.1.0.1 hotfix (2026-12-18):** the first real gear-session
+broke the MEM tile (sensor switch → ERROR; "Reset to defaults" then wiped
+the tile's identity). Two root causes, both fixed: (1) **didReceiveSettings
+wire format** — the app nests settings under `ev.payload.settings`; the
+plugin assigned the WRAPPER, reverting every knob on the first inspector
+edit (fixed via `settingsFromSettingsPush()` + a bounded `getSettings()`
+fallback). (2) **Destructive Reset** — replaced with **"Revert changes"**
+(restores the persisted settings as first seen when the inspector session
+opened); unconfigured tiles now read NO SENSOR instead of a bare ERROR. The
+owner's MEM tile was restored from the pre-inspector manifest backup.
+
+Measured cost (v1.1.0.0 baseline): **0.234% of one core /
 0.015% of total CPU** (16 threads) with six tiles visible at the 2 s cadence;
 ≤0.05% one-core when HWiNFO64 is offline; near-zero when tiles are hidden
 (60 s heartbeat).
@@ -24,7 +44,7 @@ The owner's MEM tile was restored from the pre-inspector manifest backup.
 ## Run / verify
 
 ```
-node --test tests/tile-render.test.mjs tests/inspector-renderer.test.mjs   # 45 tests, ~60 ms
+node --test tests/tile-render.test.mjs tests/inspector-renderer.test.mjs   # 54 tests, ~60 ms
 node scripts/make-inspector-renderer.mjs                                   # regen ui/tile-render-classic.js after renderer changes
 node --check bin/plugin.js                                                 # syntax gate (runtime needs the SDK)
 ```
@@ -38,8 +58,10 @@ intentional renderer changes.
 1. **Physical deck confirmation** — PASSED 2026-12-18 ("looks good … for now";
    refinement possible later, resolution doesn't justify fine-tuning).
 2. **Gear-click confirmation** — the first real gear session FOUND TWO BUGS
-   (see snapshot above; fixed in v1.1.0.1). Owner re-test of the full gear
-   loop (switch sensor → tile follows; switch back; Revert changes) PENDING.
+   (see above; fixed in v1.1.0.1). Owner re-test PENDING as one morning
+   bundle: full gear loop (switch sensor → tile follows; switch back;
+   Revert changes) + color-scheme checks (Auto follows the sensor's vendor;
+   pinning; manual color → Custom).
 3. **GO for public push** — HELD by the owner 2026-12-18: fix the errors
    found in gear testing and re-test before publishing. This repo is staged
    locally only; no remote exists, nothing has been pushed.

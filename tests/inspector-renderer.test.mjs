@@ -63,7 +63,7 @@ test('classic build exposes the same export surface as the ESM module', () => {
 
 test('classic build reports the same renderer version', () => {
   assert.equal(classic.RENDERER_VERSION, esm.RENDERER_VERSION);
-  assert.equal(classic.RENDERER_VERSION, 'cleanroom-1.0.0');
+  assert.equal(classic.RENDERER_VERSION, 'cleanroom-1.1.0');
 });
 
 for (const kind of ['mem', 'default', 'nograph']) {
@@ -95,6 +95,25 @@ test('defaultSettings + valueTextOf + settingsFromSettingsPush agree (ESM <-> cl
   const push = { controller: 'Keypad', settings: { sensor: 'S', title: 'T' } };
   assert.deepEqual({ ...classic.settingsFromSettingsPush(push) }, esm.settingsFromSettingsPush(push));
   assert.equal(classic.settingsFromSettingsPush({ controller: 'Keypad' }), esm.settingsFromSettingsPush({ controller: 'Keypad' }));
+});
+
+test('color-scheme surface agrees (ESM <-> classic)', () => {
+  // vm-realm objects carry a different Object.prototype — JSON round-trips
+  // normalize both sides to this realm before deep comparison.
+  const rt = (o) => JSON.parse(JSON.stringify(o));
+  assert.deepEqual(rt(classic.COLOR_SCHEMES), rt(esm.COLOR_SCHEMES));
+  const v = { cpuVendor: 'amd', gpuVendors: ['amd', 'nvidia'] };
+  for (const label of ['Physical Memory Used', 'Total CPU Usage', 'CPU (Tctl/Tdie)',
+                       'GPU Memory Usage', 'GPU Temperature', 'GPU D3D Usage', 'Sound Level']) {
+    assert.deepEqual(rt(classic.classifySensor(label, v)), rt(esm.classifySensor(label, v)), label);
+  }
+  assert.deepEqual(rt(classic.normalizeSettings({ sensor: 'S' })), rt(esm.normalizeSettings({ sensor: 'S' })));
+  assert.deepEqual(rt(classic.schemePatch('memory')), rt(esm.schemePatch('memory')));
+  assert.equal(classic.applyScheme(esm.defaultSettings(), 'amd-cpu').graphColor,
+               esm.applyScheme(esm.defaultSettings(), 'amd-cpu').graphColor);
+  const gpuOut = '    DriverDesc    REG_SZ    NVIDIA GeForce RTX 5090\r\n';
+  assert.deepEqual(rt(classic.parseGpuVendors(gpuOut)), rt(esm.parseGpuVendors(gpuOut)));
+  assert.equal(classic.parseCpuVendor('VendorIdentifier    REG_SZ    AuthenticAMD'), 'amd');
 });
 
 test('generated file on disk is fresh (staleness gate)', () => {

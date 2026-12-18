@@ -54,6 +54,7 @@
             <sdpi-select id="selSensor" datasource="populateSensorList" show-refresh="true"
                          placeholder="Select a sensor"></sdpi-select>
         </sdpi-item>
+        <div class="caption" id="schemeNote" style="margin: 2px 2px 0"></div>
         <div class="hint">List is read live from HWiNFO's VSB registry when this pane opens; the refresh
             icon re-reads it. Requires HWiNFO64 with Shared Memory Support (VSB) enabled.</div>
         <div class="divider"></div>
@@ -139,6 +140,19 @@
             <sdpi-textfield id="tGraphMax" placeholder="100"></sdpi-textfield>
         </sdpi-item>
         <div class="divider"></div>
+        <sdpi-item label="Color scheme">
+            <sdpi-select id="selScheme">
+                <option value="auto">Auto — follow the sensor's vendor</option>
+                <option value="intel-cpu">Intel CPU — blue</option>
+                <option value="amd-cpu">AMD CPU — red</option>
+                <option value="nvidia-gpu">NVIDIA GPU — green</option>
+                <option value="amd-gpu">AMD GPU — crimson (distinct from AMD CPU red)</option>
+                <option value="memory">Memory — purple</option>
+                <option value="custom">Custom — manual colors</option>
+            </sdpi-select>
+        </sdpi-item>
+        <div class="hint">Auto applies the detected vendor palette when you pick a sensor; editing
+            Graph Fill or Graph Line by hand switches to Custom. OFFLINE text stays red in every scheme.</div>
         <sdpi-item label="Graph Fill">
             <sdpi-color id="cGraphColor" default="#14532d"></sdpi-color>
         </sdpi-item>
@@ -197,6 +211,81 @@
 
             const norm = (v) => (v === null || v === undefined) ? '' : String(v);
 
+            // --- vendor-aware color schemes (v1.2.0.0) ----------------------
+            // Vendors ride along with the sensor inventory (populateSensorList
+            // carries cpuVendor/gpuVendors; the plugin probes the registry once
+            // per process). Classification + palettes live in the shared
+            // renderer module (TR = tile-render-classic.js), so the inspector
+            // and the deck tiles agree on what "AMD CPU" means.
+            let vendors = { cpuVendor: null, gpuVendors: [] };
+            let lastProgrammaticScheme = null;   // echo guard for our own select sets
+            const schemeSel = $('selScheme');
+            const keyByEl = new Map();
+            for (const [elKey] of BINDS) if (els[elKey]) keyByEl.set(els[elKey], elKey);
+
+            function autoApplySchemeForCurrentSensor() {
+                // 'auto' mode: apply the selected sensor's detected palette
+                // (graph colors only — colorScheme stays 'auto'). Returns true
+                // when colors changed. No detection => false (never guess).
+                if (!draft.sensor) return false;
+                const c = TR.classifySensor(draft.sensor, vendors);
+                if (!c || !c.scheme) return false;
+                const patch = TR.schemePatch(c.scheme);
+                if (!patch) return false;
+                Object.assign(draft, patch);
+                return true;
+            }
+
+            function onSchemeChoice() {
+                if (applying) return;
+                const v = norm(schemeSel && schemeSel.value) || 'auto';
+                if (v === lastProgrammaticScheme) return;   // echo of our own programmatic set
+                draft.colorScheme = v;
+                if (v === 'auto') {
+                    autoApplySchemeForCurrentSensor();
+                } else if (v !== 'custom') {
+                    const applied = TR.applyScheme(draft, v);
+                    if (applied) draft = applied;
+                }
+                applyDraftToControls();
+                renderPreview();
+                updateSchemeNote();
+                persist();
+            }
+
+            function updateSchemeNote() {
+                const note = $('schemeNote');
+                if (!note) return;
+                if (!draft.sensor) { note.textContent = ''; return; }
+                const c = TR.classifySensor(draft.sensor, vendors);
+                if (!c || !c.category) {
+                    note.textContent = 'Sensor type not recognized — no scheme will be auto-applied.';
+                    return;
+                }
+                const label = c.vendor ? c.category.toUpperCase() + ' · ' + c.vendor.toUpperCase()
+                                       : c.category.toUpperCase();
+                let txt = 'Detected: ' + label;
+                if (c.scheme) {
+                    const name = (TR.COLOR_SCHEMES[c.scheme] || {}).label || c.scheme;
+                    txt += ' → ' + name + ' scheme';
+                    if (draft.colorScheme === 'auto') txt += ' (auto — applied when you pick a sensor)';
+                    else if (draft.colorScheme === 'custom') txt += ' — manual colors (Custom)';
+                    else if (draft.colorScheme === c.scheme) txt += ' — pinned';
+                    else {
+                        const pinned = (TR.COLOR_SCHEMES[draft.colorScheme] || {}).label || draft.colorScheme;
+                        txt += ' — pinned to ' + pinned;
+                    }
+                } else {
+                    txt += ' — no palette defined for this combination; colors stay as set';
+                }
+                note.textContent = txt;
+            }
+
+            if (schemeSel) {
+                schemeSel.addEventListener('valuechange', onSchemeChoice);
+                schemeSel.addEventListener('change', onSchemeChoice);
+            }
+
             function ensureFontOption(v) {
                 const sel = els.font;
                 if (!v) return;
@@ -240,6 +329,10 @@
                         el.value = draft[settingKey];
                     }
                     els.graphEnabled.checked = draft.graphEnabled === '1' || draft.graphEnabled === true;
+                    if (schemeSel) {
+                        lastProgrammaticScheme = draft.colorScheme || 'auto';
+                        schemeSel.value = lastProgrammaticScheme;
+                    }
                     applySensorValue();
                 } finally {
                     applying = false;
@@ -316,10 +409,28 @@
             }
 
             // --- knob events -------------------------------------------------
-            function onKnobChanged() {
+            function onKnobChanged(e) {
                 if (applying) return;   // programmatic set, not a user edit
+                const key = e && e.currentTarget ? keyByEl.get(e.currentTarget) : null;
                 readControlsIntoDraft();
+                applyKnobChange(key);
+            }
+
+            // Shared post-edit logic — the event path AND the __inspector test
+            // hook run the SAME code (harness fidelity: the hook must not skip
+            // the scheme rules a real user edit hits):
+            function applyKnobChange(key) {
+                let schemeApplied = false;
+                if (key === 'sensor') {
+                    // Auto scheme follows the newly picked sensor (v1.2.0.0)
+                    schemeApplied = draft.colorScheme === 'auto' && autoApplySchemeForCurrentSensor();
+                } else if (key === 'graphColor' || key === 'graphHighlightColor') {
+                    // Hand-editing graph colors means manual colors from here on
+                    if (draft.colorScheme !== 'custom') draft.colorScheme = 'custom';
+                }
+                if (schemeApplied) applyDraftToControls();   // reflect scheme colors in the knobs
                 renderPreview();
+                updateSchemeNote();
                 persist();
             }
             for (const elKey of Object.keys(els)) {
@@ -364,8 +475,8 @@
                 // this inspector session opened (undo everything edited here)
                 // — NOT generic defaults, which would strip the tile's sensor
                 // and title and leave a faceless NO SENSOR tile.
-                const base = sessionSnapshot || DEFAULTS;
-                draft = Object.assign({}, DEFAULTS, base);
+                const base = sessionSnapshot || {};
+                draft = TR.normalizeSettings(base);
                 applyDraftToControls();
                 renderPreview();
                 persist();
@@ -381,10 +492,18 @@
                     if (it && it.value !== undefined) sampleMap.set(it.value, it);
                 }
                 online = p.offline === true ? false : true;
+                // Vendor detection rides along with the inventory (v1.2.0.0)
+                if (p.cpuVendor || (Array.isArray(p.gpuVendors) && p.gpuVendors.length > 0)) {
+                    vendors = {
+                        cpuVendor: p.cpuVendor || null,
+                        gpuVendors: Array.isArray(p.gpuVendors) ? p.gpuVendors : [],
+                    };
+                }
                 // The library populates the select from the same payload; make
                 // sure our draft's current sensor ends up selected.
                 applySensorValue();
                 updateBanner();
+                updateSchemeNote();
                 renderPreview();
             }
 
@@ -404,9 +523,13 @@
                 const s = t && t.payload && t.payload.settings;
                 if (!s || typeof s !== 'object') return;
                 if (!sessionSnapshot) sessionSnapshot = Object.assign({}, s);
-                draft = Object.assign({}, DEFAULTS, s);
+                // normalizeSettings: settings persisted before the colorScheme
+                // field existed keep their hand-tuned colors as 'custom' — auto
+                // never repaints a tile the owner configured by hand.
+                draft = TR.normalizeSettings(s);
                 applyDraftToControls();
                 renderPreview();
+                updateSchemeNote();
             }
 
             function init() {
@@ -433,6 +556,7 @@
                 applyDraftToControls();
                 renderPreview();
                 updateBanner();
+                updateSchemeNote();
 
                 // Test hook for headless verification (read-mostly; setKnob is
                 // the same path a user edit takes).
@@ -441,7 +565,17 @@
                     get sampleCount() { return sampleMap.size; },
                     get online() { return online; },
                     get hasClient() { return !!client; },
-                    setKnob(k, v) { draft[k] = norm(v); applyDraftToControls(); renderPreview(); persist(); },
+                    get vendors() { return Object.assign({}, vendors); },
+                    setKnob(k, v) { draft[k] = norm(v); applyKnobChange(k); },
+                    // Scheme-path hooks (same logic the event handlers run):
+                    pickSensor(v) { draft.sensor = norm(v); applyKnobChange('sensor'); },
+                    setSchemeChoice(v) {
+                        draft.colorScheme = norm(v);
+                        if (v === 'auto') autoApplySchemeForCurrentSensor();
+                        else if (v !== 'custom') { const a = TR.applyScheme(draft, v); if (a) draft = a; }
+                        applyDraftToControls(); renderPreview(); updateSchemeNote(); persist();
+                    },
+                    schemeNote() { const n = $('schemeNote'); return n ? n.textContent : ''; },
                     previewSrc() { const i = $('prevImg'); return i ? i.src : ''; },
                     version: TR.RENDERER_VERSION,
                 };

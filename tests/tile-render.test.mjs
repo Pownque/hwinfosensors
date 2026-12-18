@@ -16,6 +16,8 @@ import {
   parseVsbOutput, findSensor,
   isBooleanSensor, unitFromFormatted, formatValue, GraphBuffer,
   renderTile, renderOffline, valueTextOf, decodeDataUri,
+  COLOR_SCHEMES, classifySensor, parseCpuVendor, parseGpuVendors,
+  schemePatch, applyScheme, normalizeSettings,
 } from '../bin/tile-render.mjs';
 
 const S = (over = {}) => Object.assign(defaultSettings(), over);
@@ -281,6 +283,120 @@ test('settingsFromSettingsPush: flat payload passes through; wrapper-without-set
   assert.equal(settingsFromSettingsPush(null), null);
   assert.equal(settingsFromSettingsPush(undefined), null);
   assert.equal(settingsFromSettingsPush('nonsense'), null);
+});
+
+// ------------------------------------------------------ color schemes (v1.2.0.0)
+
+test('COLOR_SCHEMES: five owner-specified palettes, valid hex, deck-matching values', () => {
+  assert.deepEqual(Object.keys(COLOR_SCHEMES).sort(),
+    ['amd-cpu', 'amd-gpu', 'intel-cpu', 'memory', 'nvidia-gpu']);
+  const hex = /^#[0-9a-f]{6}$/i;
+  for (const [key, c] of Object.entries(COLOR_SCHEMES)) {
+    assert.match(c.graphColor, hex, `${key}.graphColor`);
+    assert.match(c.graphHighlightColor, hex, `${key}.graphHighlightColor`);
+    assert.ok(c.label && c.label.length > 0, `${key}.label`);
+  }
+  // The palettes ARE the owner's live tile colors (profile manifest
+  // 2026-12-18) — auto-schemes reproduce his deck. Pinned here because a
+  // palette change is an owner decision, not a refactor.
+  assert.equal(COLOR_SCHEMES.memory.graphColor, '#3f0051');          // his MEM tile
+  assert.equal(COLOR_SCHEMES.memory.graphHighlightColor, '#9e009e');
+  assert.equal(COLOR_SCHEMES['nvidia-gpu'].graphColor, '#005128');   // his GPU/VRAM tiles
+  assert.equal(COLOR_SCHEMES['nvidia-gpu'].graphHighlightColor, '#2fb000');
+  assert.equal(COLOR_SCHEMES['amd-cpu'].graphColor, '#510e00');      // his CPU tiles
+  assert.equal(COLOR_SCHEMES['amd-cpu'].graphHighlightColor, '#9e2000');
+  // Owner requirement: AMD GPU red must read DIFFERENT from AMD CPU red
+  // (AMD CPU + AMD GPU users distinguish tiles by color alone).
+  assert.notEqual(COLOR_SCHEMES['amd-gpu'].graphColor, COLOR_SCHEMES['amd-cpu'].graphColor);
+  assert.notEqual(COLOR_SCHEMES['amd-gpu'].graphHighlightColor, COLOR_SCHEMES['amd-cpu'].graphHighlightColor);
+});
+
+test('classifySensor: the owner\'s seven VSB labels with his detected vendors', () => {
+  // His box: Ryzen (AMD CPU) + Radeon iGPU + RTX 5090 (multi-GPU)
+  const v = { cpuVendor: 'amd', gpuVendors: ['amd', 'nvidia'] };
+  assert.equal(classifySensor('Physical Memory Used', v).scheme, 'memory');
+  assert.equal(classifySensor('Physical Memory Load', v).scheme, 'memory');
+  assert.equal(classifySensor('Total CPU Usage', v).scheme, 'amd-cpu');
+  assert.equal(classifySensor('CPU (Tctl/Tdie)', v).scheme, 'amd-cpu');
+  // VRAM follows the GPU vendor, not Memory; multi-GPU prefers the discrete card
+  assert.equal(classifySensor('GPU Memory Usage', v).scheme, 'nvidia-gpu');
+  assert.equal(classifySensor('GPU Temperature', v).scheme, 'nvidia-gpu');
+  assert.equal(classifySensor('GPU D3D Usage', v).scheme, 'nvidia-gpu');
+});
+
+test('classifySensor: Intel box, AMD-only GPU box, label hints, no detection', () => {
+  const intel = { cpuVendor: 'intel', gpuVendors: ['intel'] };
+  assert.equal(classifySensor('Total CPU Usage', intel).scheme, 'intel-cpu');
+  // Intel GPU: category detected, no palette defined => no scheme (never guess)
+  const c = classifySensor('GPU Temperature', intel);
+  assert.equal(c.category, 'gpu');
+  assert.equal(c.scheme, null);
+  const amdOnly = { cpuVendor: 'intel', gpuVendors: ['amd'] };
+  assert.equal(classifySensor('GPU Temperature', amdOnly).scheme, 'amd-gpu');
+  assert.equal(classifySensor('GPU D3D Usage', amdOnly).scheme, 'amd-gpu');
+  // Label vendor hints beat system detection
+  assert.equal(classifySensor('CPU (Ryzen 7 9800X3D)', { cpuVendor: 'intel', gpuVendors: [] }).scheme, 'amd-cpu');
+  assert.equal(classifySensor('GPU (Radeon RX 7900 XTX)', { cpuVendor: null, gpuVendors: ['nvidia'] }).scheme, 'amd-gpu');
+  // No detection at all => no scheme; unknown category => nothing
+  assert.equal(classifySensor('Total CPU Usage', { cpuVendor: null, gpuVendors: [] }).scheme, null);
+  assert.equal(classifySensor('GPU Temperature', {}).scheme, null);
+  assert.equal(classifySensor('Sound Level', intel).category, null);
+  assert.equal(classifySensor('', intel).category, null);
+});
+
+test('parseCpuVendor / parseGpuVendors: real reg.exe output shapes', () => {
+  const cpuOut = '\r\nHKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0\r\n' +
+    '    VendorIdentifier    REG_SZ    AuthenticAMD\r\n\r\n';
+  assert.equal(parseCpuVendor(cpuOut), 'amd');
+  assert.equal(parseCpuVendor('    VendorIdentifier    REG_SZ    GenuineIntel\r\n'), 'intel');
+  assert.equal(parseCpuVendor('nothing here'), null);
+  assert.equal(parseCpuVendor(''), null);
+  const gpuOut = 'HKEY_LOCAL_MACHINE\\SOFTWARE\\...\\0001\r\n' +
+    '    DriverDesc    REG_SZ    AMD Radeon(TM) Graphics\r\n\r\n' +
+    'HKEY_LOCAL_MACHINE\\SOFTWARE\\...\\0002\r\n' +
+    '    DriverDesc    REG_SZ    NVIDIA GeForce RTX 5090\r\n\r\n';
+  assert.deepEqual(parseGpuVendors(gpuOut), ['amd', 'nvidia']);
+  assert.deepEqual(parseGpuVendors(''), []);
+  assert.deepEqual(parseGpuVendors('    DriverDesc    REG_SZ    Intel(R) UHD Graphics\r\n'), ['intel']);
+});
+
+test('normalizeSettings: legacy settings keep manual colors; fresh tiles get auto', () => {
+  const legacy = { sensor: 'Physical Memory Used', title: 'MEM', graphColor: '#123456' };
+  const n = normalizeSettings(legacy);
+  assert.equal(n.colorScheme, 'custom');           // never auto-repaint pre-field tiles
+  assert.equal(n.graphColor, '#123456');
+  assert.equal(n.sensor, 'Physical Memory Used');
+  assert.equal(normalizeSettings({}).colorScheme, 'auto');    // fresh tile
+  assert.equal(normalizeSettings(null).colorScheme, 'auto');
+  assert.equal(normalizeSettings({ colorScheme: 'memory' }).colorScheme, 'memory');
+  assert.equal(normalizeSettings({ colorScheme: 'amd-cpu', sensor: 'X' }).sensor, 'X');
+});
+
+test('schemePatch / applyScheme: pure, pinning, unknown scheme => null', () => {
+  const base = defaultSettings();
+  assert.deepEqual(schemePatch('amd-cpu'), { graphColor: '#510e00', graphHighlightColor: '#9e2000' });
+  assert.equal(schemePatch('nope'), null);
+  const out = applyScheme(base, 'memory');
+  assert.equal(out.graphColor, '#3f0051');
+  assert.equal(out.graphHighlightColor, '#9e009e');
+  assert.equal(out.colorScheme, 'memory');
+  assert.notEqual(out, base);
+  assert.equal(base.graphColor, '#14532d');   // input untouched
+  assert.equal(base.colorScheme, 'auto');
+  assert.equal(applyScheme(base, 'nope'), null);
+});
+
+test('defaultSettings carries colorScheme auto (fresh tiles get vendor-aware defaults)', () => {
+  assert.equal(defaultSettings().colorScheme, 'auto');
+});
+
+test('scheme-applied tile renders with the palette colors in the SVG', () => {
+  const s = applyScheme(defaultSettings(), 'nvidia-gpu');
+  s.sensor = 'GPU Temperature';
+  s.title = 'Temp';
+  const svg = decodeDataUri(renderTile(s, '60\u00B0C', warmed(60, 0, 100)));
+  assert.ok(svg.includes('#005128'));
+  assert.ok(svg.includes('#2fb000'));
 });
 
 // ---------------------------------------------------------------- goldens
