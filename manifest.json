@@ -1,0 +1,45 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.pownque.hwinfosensors",
+  "Name": "HWiNFO Sensors (Local)",
+  "Author": "Archimedes (local build)",
+  "Description": "Local HWiNFO sensor tiles (built 2026-12-18). Reads HWiNFO64's VSB shared-memory registry (HKCU\\Software\\HWiNFO64\\VSB) every 2 s while HWiNFO64 runs: live value + history area chart, rendered by our own clean-room renderer (tile-render.mjs). When the HWiNFO64 process is NOT running, tiles keep their title and show OFFLINE instead of stale registry values - the failure mode the store plugin cannot fix itself (Elgato checksums marketplace plugin.js; modified copies are forbidden to start by tamper detection, verified 2026-12-18). Requires HWiNFO64 with Shared Memory Support (VSB) enabled. Point-and-click property inspector: live sensor picker from the HWiNFO registry, full layout/style/graph/formatting knobs, live tile preview.",
+  "Version": "1.1.0.0",
+  "Icon": "hwinfosensors-icon",
+  "Category": "Local Tools",
+  "CategoryIcon": "hwinfosensors-cat",
+  "CodePath": "bin/plugin.js",
+  "Nodejs": {
+    "Version": "24"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "SDKVersion": 2,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "Actions": [
+    {
+      "Controllers": [
+        "Keypad"
+      ],
+      "Icon": "hwinfosensors-icon",
+      "Name": "Show Sensor Value",
+      "States": [
+        {
+          "Image": "hwinfosensors-icon",
+          "Name": "Sensor",
+          "TitleAlignment": "middle"
+        }
+      ],
+      "SupportedInMultiActions": false,
+      "Tooltip": "HWiNFO sensor tile: live value + sparkline while HWiNFO64 runs; OFFLINE (title kept) when it does. Configure via the tile's property inspector (gear icon in the Stream Deck app).",
+      "PropertyInspectorPath": "ui/inspector.html",
+      "UUID": "com.pownque.hwinfosensors.sensor"
+    }
+  ]
+}

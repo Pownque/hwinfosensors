@@ -1,0 +1,349 @@
+// GENERATED FILE — do not edit. Source of truth: bin/tile-render.mjs.
+// Regenerate: node scripts/make-inspector-renderer.mjs
+(function () {
+  'use strict';
+
+// tile-render.mjs — clean-room tile renderer for com.pownque.hwinfosensors.
+//
+// Original implementation (built 2026-12-18): our own SVG template, our own
+// settings schema, our own graph geometry. This is the plugin's render layer
+// for the public build; the retired byte-parity mirror of the Elgato
+// Marketplace "HWiNFO Reader" pipeline (sensor-render.mjs) is archived
+// outside the plugin directory and never ships.
+//
+// Design goals (owner, 2026-12-18):
+//   lean          pure string building, zero dependencies — SVG assembly is
+//                 the cheap part of a 2 s poll cycle; measured plugin cost is
+//                 dominated by registry/probe subprocesses, not rendering.
+//   customizable  every visual knob is a tile setting: colors, font, sizes,
+//                 baseline positions, graph, offline styling.
+//   adaptable     any HWiNFO VSB sensor — %, MB, °C, raw counts, boolean —
+//                 through one formatting trio (divisor / unit / decimals),
+//                 and a graph that plots in DISPLAY units so graphMin/
+//                 graphMax stay intuitive per sensor type (MEM: 0–32 with
+//                 divisor 1024).
+//
+// Tile canvas: 144 x 144 (Stream Deck spec; the app scales to hardware).
+// Layout: title near the top, large value centered, sensor history as an
+// area chart across the tile. Offline: title kept, value slot shows OFFLINE
+// in offlineColor, no graph — history freezes in the record so recovery
+// redraws the curve seamlessly.
+//
+// Data URIs use the standard `data:image/svg+xml;charset=utf-8,` form (the
+// app's renderer is Chromium-based; verify with a window capture after any
+// change — a blank tile means the URI form needs revisiting).
+//
+// No SDK / no child_process here: pure functions, unit-testable in isolation
+// (tests/tile-render.test.mjs — run `node --test tests/` from the plugin dir).
+
+const RENDERER_VERSION = 'cleanroom-1.0.0';
+const TILE = 144;
+const GRAPH_SAMPLES = 73; // ~2.4 min of history at the 2 s poll cadence
+
+// ---------------------------------------------------------------- settings
+
+// Normalization: undefined or empty string -> default; anything else passes
+// through as-is (the app stores settings as strings but may hand back numbers).
+function pick(v, d) {
+  return v === undefined || v === '' ? d : v;
+}
+
+const toFloat = (v, d) => {
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+const clampInt = (v, d, lo, hi) =>
+  Math.max(lo, Math.min(hi, Math.round(toFloat(v, d))));
+
+const truthy = (v) => {
+  const s = String(v ?? '').trim().toLowerCase();
+  return s !== '' && s !== '0' && s !== 'false';
+};
+
+function defaultSettings() {
+  return {
+    // identity
+    sensor: '',            // HWiNFO VSB sensor label, e.g. "Physical Memory Used"
+    title: '',             // tile title, e.g. "MEM"
+    // typography
+    font: 'Franklin Gothic',
+    fontWeight: '400',
+    background: '#000000',
+    // title block
+    titleColor: '#ffffff',
+    titleSize: '26',
+    titleY: '35',          // baseline y; numeric, or top/middle/bottom
+    // value block
+    valueColor: '#ffffff',
+    valueSize: '38',
+    valueY: '91',          // baseline y; numeric, or top/middle/bottom
+    // offline block (our addition — the store plugin has no offline state)
+    offlineColor: '#ff4d4d',
+    offlineSize: '26',
+    // graph (area chart across the tile)
+    graphEnabled: '1',
+    graphColor: '#14532d',
+    graphHighlightColor: '#4ade80',
+    graphMin: '0',
+    graphMax: '100',
+    // formatting trio (sensor-type adaptability)
+    decimals: '0',         // fractional digits shown
+    divisor: '1',          // e.g. 1024 for MB -> GiB
+    unit: '',              // '' = take the unit token from HWiNFO's formatted value
+  };
+}
+
+// ------------------------------------------------------------- text layout
+
+// Baseline y for a text block. Numeric settings are direct baseline
+// coordinates in the 144 px tile space; word forms anchor against the font
+// size ('middle' centers a block optically, 'bottom' keeps descenders on).
+function baselineY(fontSize, align) {
+  const n = parseInt(fontSize, 10) || 0;
+  if (align === 'top') return n;
+  if (align === 'middle') return TILE / 2 + n / 2;
+  if (align === 'bottom') return TILE - n / 3;
+  const y = parseInt(align, 10);
+  return Number.isFinite(y) ? y : TILE / 2;
+}
+
+// ---------------------------------------------------------- VSB registry I/O
+// HWiNFO exports sensor rows to HKCU\Software\HWiNFO64\VSB as
+// Label<N> / Value<N> / ValueRaw<N> REG_SZ entries; `reg query` stdout is
+// parsed here. (The row format is dictated by HWiNFO; this code is ours.)
+
+// Degree-symbol repair: `reg query` stdout decoded as UTF-8 turns the OEM
+// degree byte into U+FFFD runs; map them back to U+00B0.
+function repairDegree(s) {
+  return String(s).replace(/\uFFFD+/g, '\u00B0');
+}
+
+function parseVsbOutput(text) {
+  const repaired = repairDegree(text);
+  const items = [];
+  const byName = new Map();
+  for (const line of repaired.split(/\r?\n/)) {
+    const m = line.match(/^\s+(\S+)\s+REG_SZ\s+(.*)$/);
+    if (!m) continue;
+    items.push({ name: m[1], value: m[2] });
+    byName.set(m[1], m[2]);
+  }
+  return { items, byName };
+}
+
+// Find the sensor row whose Label text === sensorLabel; return its formatted
+// + raw values, or null when the label is absent (HWiNFO renamed/disabled the
+// sensor -> the tile shows ERROR, never a stale guess).
+function findSensor(byName, sensorLabel) {
+  if (!sensorLabel) return null;
+  for (const [name, value] of byName) {
+    if (value !== sensorLabel) continue;
+    const m = name.match(/\d+$/);
+    if (!m) continue;
+    const formatted = byName.get(`Value${m[0]}`);
+    const raw = byName.get(`ValueRaw${m[0]}`);
+    if (formatted === undefined || raw === undefined) continue;
+    return { index: m[0], formatted, raw };
+  }
+  return null;
+}
+
+// ------------------------------------------------------------- formatting
+
+// Multilingual boolean-sensor detection: some HWiNFO sensors report yes/no
+// instead of numbers; those graph as 0/100.
+const YES_WORDS = new Set(['yes', 'oui', 'ja', 'sí', 'sim', '是', '對', 'はい', '예', 'có', 'نعم', 'да', 'так', 'ano', 'áno', 'igen', 'tak', 'kyllä', 'ναι', 'evet']);
+const NO_WORDS = new Set(['no', 'non', 'nein', 'não', '否', '不', 'いいえ', '아니요', 'không', 'لا', 'нет', 'ні', 'ne', 'nie', 'nem', 'nej', 'ei', 'nei', 'όχι', 'hayır']);
+
+function isBooleanSensor(raw) {
+  if (!raw) return null;
+  const n = String(raw).trim().toLowerCase();
+  if (YES_WORDS.has(n)) return true;
+  if (NO_WORDS.has(n)) return false;
+  return null;
+}
+
+// Unit token = trailing word of HWiNFO's formatted value ("29,555 MB" -> "MB").
+function unitFromFormatted(formatted) {
+  const s = String(formatted ?? '').trim();
+  const i = s.lastIndexOf(' ');
+  return i >= 0 ? s.slice(i + 1).trim() : '';
+}
+
+// Fractional digits: the no-divisor path TRUNCATES the raw fraction (keeps
+// integer sensor reads clean); the divisor path ROUNDS via toFixed (owner
+// preference for scaled units, 2026-12-18 — 28.97 GB reads "29.0", not "28.9").
+function truncateFraction(raw, decimals) {
+  const s = String(raw ?? '').trim();
+  const m = /^([-+]?[\d,]*)(?:[.,](\d+))?$/.exec(s);
+  if (!m) return s; // non-numeric raw passes through untouched
+  const int = m[1].replace(/,/g, '');
+  const frac = m[2] || '';
+  if (!frac) return int;
+  return decimals <= 0 ? int : `${int}.${frac.slice(0, decimals)}`;
+}
+
+// One formatting pass for every sensor type. Returns:
+//   display    the tile's value string (degree-repaired, XML-safe downstream)
+//   graphValue the number the graph plots — in DISPLAY units when a divisor
+//              applies, so graphMin/graphMax stay intuitive per sensor type.
+// Rules: boolean sensors pass through as-is and graph 0/100; non-numeric raw
+// passes through as-is with NO unit appended (never a guessed unit on "N/A");
+// divisor !== 1 rounds via toFixed; otherwise the raw fraction truncates.
+function formatValue(settings, formatted, raw) {
+  const decimals = clampInt(settings.decimals, 0, 0, 6);
+  const divisor = toFloat(settings.divisor, 1);
+  const unit = String(settings.unit ?? '').trim() || unitFromFormatted(formatted);
+  const rawStr = String(raw ?? '').trim();
+  const rn = Number(rawStr.replace(/,/g, ''));
+  const numeric = rawStr !== '' && Number.isFinite(rn);
+  const bool = isBooleanSensor(rawStr);
+
+  let display;
+  let graphValue;
+  if (bool !== null) {
+    display = rawStr;
+    graphValue = bool ? 100 : 0;
+  } else if (numeric && divisor !== 1) {
+    const scaled = rn / divisor;
+    display = `${scaled.toFixed(decimals)}${unit}`;
+    graphValue = scaled;
+  } else if (numeric) {
+    display = `${truncateFraction(rawStr, decimals)}${unit}`;
+    graphValue = rn;
+  } else {
+    display = rawStr;
+    graphValue = 0;
+  }
+  return { display: repairDegree(display), graphValue };
+}
+
+// ------------------------------------------------------------------ graph
+
+// Ring buffer of graph fractions (0..1, clamped). Storing the fraction — not
+// pixels — keeps the buffer resolution-independent; the renderer maps
+// fractions to the tile at draw time. Out-of-range values pin to the band
+// edge instead of flying off-canvas (the retired mirror's unclamped y
+// produced a full-tile smear on out-of-range sensors).
+class GraphBuffer {
+  constructor() {
+    this.fractions = [];
+  }
+  push(value, min, max) {
+    const span = max - min;
+    const f = span === 0 ? 0 : (value - min) / span;
+    this.fractions.push(Math.max(0, Math.min(1, f)));
+    if (this.fractions.length > GRAPH_SAMPLES) this.fractions.shift();
+  }
+  get length() {
+    return this.fractions.length;
+  }
+}
+
+// ---------------------------------------------------------------- render
+
+// XML-escape anything that lands in the template — a sensor label or title
+// containing & or < must not break the tile.
+function esc(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function dataUri(svg) {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+// Inverse of dataUri — used by tests and the preview harness.
+function decodeDataUri(uri) {
+  const s = String(uri ?? '');
+  const i = s.indexOf(',');
+  return i < 0 ? '' : decodeURIComponent(s.slice(i + 1));
+}
+
+function textBlock(x, y, size, weight, family, fill, content) {
+  return `<text x="${x}" y="${y}" font-family="${esc(family)}" font-size="${size}" ` +
+    `font-weight="${esc(weight)}" fill="${esc(fill)}" text-anchor="middle">${esc(content)}</text>`;
+}
+
+// Area chart: history fractions -> polyline across the tile width, filled to
+// the bottom edge, highlight stroke over the fill. Straight segments (2 px
+// sample spacing reads smooth at tile scale) — leaner than smoothed curves.
+function graphPaths(fractions, color, highlight) {
+  const n = fractions.length;
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const x = Math.round((i * TILE) / (n - 1) * 10) / 10;
+    const y = Math.round((TILE - fractions[i] * TILE) * 10) / 10;
+    pts.push(`${x} ${y}`);
+  }
+  const line = `M ${pts.join(' L ')}`;
+  const lastX = pts[pts.length - 1].split(' ')[0];
+  const area = `${line} L ${lastX} ${TILE} L 0 ${TILE} Z`;
+  return `<path d="${area}" fill="${esc(color)}" stroke="none"/>` +
+    `<path d="${line}" fill="none" stroke="${esc(color)}" stroke-width="2"/>` +
+    `<path d="${line}" fill="none" stroke="${esc(highlight)}" stroke-width="3"/>`;
+}
+
+// Live tile: background, history area chart (when enabled and warmed up),
+// title block, value block.
+function renderTile(settings, valueText, graph) {
+  const s = settings;
+  const titleY = baselineY(s.titleSize, s.titleY);
+  const valueY = baselineY(s.valueSize, s.valueY);
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${TILE}" height="${TILE}" viewBox="0 0 ${TILE} ${TILE}">`;
+  svg += `<rect width="${TILE}" height="${TILE}" fill="${esc(s.background)}"/>`;
+  const fractions = (graph && graph.fractions) || [];
+  if (truthy(s.graphEnabled) && fractions.length > 1) {
+    svg += graphPaths(fractions, s.graphColor, s.graphHighlightColor);
+  }
+  svg += textBlock(TILE / 2, titleY, toFloat(s.titleSize, 26), s.fontWeight, s.font, s.titleColor, s.title);
+  svg += textBlock(TILE / 2, valueY, toFloat(s.valueSize, 38), s.fontWeight, s.font, s.valueColor, valueText);
+  svg += '</svg>';
+  return dataUri(svg);
+}
+
+// Offline tile (our addition — the store plugin renders stale values forever
+// after HWiNFO64 dies). Same title block; value slot shows OFFLINE in
+// offlineColor; no graph — the record's history freezes, so recovery redraws
+// the curve seamlessly.
+function renderOffline(settings) {
+  const s = settings;
+  const titleY = baselineY(s.titleSize, s.titleY);
+  const valueY = baselineY(s.valueSize, s.valueY);
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${TILE}" height="${TILE}" viewBox="0 0 ${TILE} ${TILE}">`;
+  svg += `<rect width="${TILE}" height="${TILE}" fill="${esc(s.background)}"/>`;
+  svg += textBlock(TILE / 2, titleY, toFloat(s.titleSize, 26), s.fontWeight, s.font, s.titleColor, s.title);
+  svg += textBlock(TILE / 2, valueY, toFloat(s.offlineSize, 26), s.fontWeight, s.font, s.offlineColor, 'OFFLINE');
+  svg += '</svg>';
+  return dataUri(svg);
+}
+
+// Value-string resolver: the last successfully formatted display, or ERROR
+// when the sensor is absent/failed (never a stale guess).
+function valueTextOf(rec) {
+  return rec?.lastSensorValue ?? 'ERROR';
+}
+
+  globalThis.TileRender = Object.freeze({
+    RENDERER_VERSION,
+    TILE,
+    GRAPH_SAMPLES,
+    defaultSettings,
+    baselineY,
+    repairDegree,
+    parseVsbOutput,
+    findSensor,
+    isBooleanSensor,
+    unitFromFormatted,
+    formatValue,
+    GraphBuffer,
+    decodeDataUri,
+    renderTile,
+    renderOffline,
+    valueTextOf
+  });
+})();

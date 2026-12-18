@@ -1,0 +1,102 @@
+// inspector-renderer.test.mjs — gates the inspector's classic renderer build.
+//
+// The property inspector loads ui/tile-render-classic.js (a generated classic
+// script — see scripts/make-inspector-renderer.mjs). These tests prove the
+// generated build is behaviorally identical to the ESM module:
+//   1. same export surface, same RENDERER_VERSION;
+//   2. byte-identical renderTile/renderOffline output on golden settings;
+//   3. the file ON DISK is not stale (regeneration gate — any renderer change
+//      must be followed by `node scripts/make-inspector-renderer.mjs`).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import * as esm from '../bin/tile-render.mjs';
+import {
+  generateRendererClassic,
+  collectExportNames,
+  generateFromFile,
+  SRC_PATH,
+  OUT_PATH,
+} from '../scripts/make-inspector-renderer.mjs';
+
+const src = readFileSync(SRC_PATH, 'utf8');
+const classicCode = generateRendererClassic(src);
+
+function loadClassic(code) {
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(code, sandbox);
+  assert.ok(sandbox.TileRender, 'generated build must attach globalThis.TileRender');
+  return sandbox.TileRender;
+}
+const classic = loadClassic(classicCode);
+
+// Golden settings: the owner's MEM tile (formatting trio + graph scale),
+// bare defaults, and graph-disabled.
+function goldenSettings(kind) {
+  const base = esm.defaultSettings();
+  if (kind === 'mem') {
+    return Object.assign(base, {
+      sensor: 'Physical Memory Used', title: 'MEM',
+      valueColor: '#a855f7', valueSize: '28', valueY: '81',
+      decimals: '1', divisor: '1024', unit: 'GB',
+      graphColor: '#3f0051', graphHighlightColor: '#9e009e', graphMax: '32',
+    });
+  }
+  if (kind === 'nograph') return Object.assign(base, { graphEnabled: '0', title: 'GPU' });
+  return base;
+}
+
+function seededGraph(mod, value) {
+  const gb = new mod.GraphBuffer();
+  for (let i = 0; i < 30; i++) gb.push(value, 0, 100);
+  return gb;
+}
+
+test('classic build exposes the same export surface as the ESM module', () => {
+  const esmNames = Object.keys(esm).sort();
+  const classicNames = Object.keys(classic).sort();
+  assert.deepEqual(classicNames, esmNames);
+  assert.deepEqual(collectExportNames(src).sort(), esmNames);
+});
+
+test('classic build reports the same renderer version', () => {
+  assert.equal(classic.RENDERER_VERSION, esm.RENDERER_VERSION);
+  assert.equal(classic.RENDERER_VERSION, 'cleanroom-1.0.0');
+});
+
+for (const kind of ['mem', 'default', 'nograph']) {
+  test(`renderTile is byte-identical (golden: ${kind})`, () => {
+    const s = goldenSettings(kind);
+    const f1 = esm.formatValue(s, kind === 'mem' ? '29,941 MB' : '65 °C', kind === 'mem' ? '29941' : '65');
+    const f2 = classic.formatValue(s, kind === 'mem' ? '29,941 MB' : '65 °C', kind === 'mem' ? '29941' : '65');
+    // spread: vm-realm results carry a different Object.prototype — normalize
+    // to this realm before deep comparison (schema values are flat strings)
+    assert.deepEqual({ ...f2 }, f1);
+    const a = esm.renderTile(s, f1.display, seededGraph(esm, f1.graphValue));
+    const b = classic.renderTile(s, f2.display, seededGraph(classic, f2.graphValue));
+    assert.equal(b, a);
+  });
+}
+
+test('renderOffline is byte-identical (golden: mem)', () => {
+  const s = goldenSettings('mem');
+  assert.equal(classic.renderOffline(s), esm.renderOffline(s));
+});
+
+test('defaultSettings + valueTextOf agree', () => {
+  assert.deepEqual({ ...classic.defaultSettings() }, esm.defaultSettings());
+  assert.equal(classic.valueTextOf({ lastSensorValue: '29.2GB' }), '29.2GB');
+  assert.equal(classic.valueTextOf({}), 'ERROR');
+});
+
+test('generated file on disk is fresh (staleness gate)', () => {
+  let onDisk;
+  try {
+    onDisk = readFileSync(OUT_PATH, 'utf8');
+  } catch {
+    assert.fail(`ui/tile-render-classic.js missing — run: node scripts/make-inspector-renderer.mjs`);
+  }
+  assert.equal(onDisk, generateFromFile(), 'ui/tile-render-classic.js is STALE — regenerate it');
+});

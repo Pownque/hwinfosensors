@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html>
+
+<head lang="en">
+    <meta charset="utf-8" />
+    <script src="sdpi-components.js"></script>
+    <script src="tile-render-classic.js"></script>
+    <style>
+        body { margin: 0; padding: 10px; font-family: "Franklin Gothic", "Segoe UI", sans-serif; }
+        .banner { background: #4d1f1f; border: 1px solid #ff4d4d; color: #ffd7d7; padding: 8px 10px;
+                  font-size: 12px; border-radius: 4px; margin-bottom: 10px; line-height: 1.4; }
+        .preview { text-align: center; margin-bottom: 12px; }
+        .preview img { border: 1px solid #565656; border-radius: 4px; background: #000; }
+        .preview-buttons { margin: 6px 0; }
+        .pbtn { color: #969696; user-select: none; padding: 4px 12px; cursor: pointer;
+                background-color: #424242; border: 1px solid #565656; font-size: 12px; border-radius: 3px; }
+        .pbtn.active { background-color: #565656; color: #fff; }
+        .caption { font-size: 11px; color: #969696; margin-top: 6px; min-height: 14px; word-break: break-word; }
+        .tab-buttons { display: flex; margin-bottom: 10px; }
+        .tab { display: none; }
+        .tab.active { display: block; }
+        .tab-button { color: #969696; user-select: none; padding: 5px 10px; cursor: pointer;
+                      background-color: #424242; font-size: 13px; border: 1px solid #565656; }
+        .tab-button.active { background-color: #565656; color: #fff; }
+        .divider { height: 1px; background-color: #565656; margin: 10px 0; }
+        .hint { font-size: 11px; color: #8a8a8a; margin: 6px 2px; line-height: 1.4; }
+        .row { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+        .version { font-size: 10px; color: #6a6a6a; margin-left: auto; }
+        .checkline { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #cfcfcf; margin: 8px 2px; }
+    </style>
+</head>
+
+<body>
+    <div id="banner" class="banner" hidden></div>
+
+    <div class="preview">
+        <img id="prevImg" width="288" height="288" alt="tile preview" />
+        <div class="preview-buttons">
+            <button type="button" id="btnLive" class="pbtn active">Live</button>
+            <button type="button" id="btnOffline" class="pbtn">Offline</button>
+        </div>
+        <div id="prevCaption" class="caption">—</div>
+    </div>
+
+    <div class="tab-buttons">
+        <div class="tab-button active" data-tab="tabSensor">Sensor</div>
+        <div class="tab-button" data-tab="tabLayout">Layout</div>
+        <div class="tab-button" data-tab="tabStyle">Style</div>
+        <div class="tab-button" data-tab="tabGraph">Graph</div>
+    </div>
+
+    <div class="tab active" id="tabSensor">
+        <sdpi-item label="Sensor">
+            <sdpi-select id="selSensor" datasource="populateSensorList" show-refresh="true"
+                         placeholder="Select a sensor"></sdpi-select>
+        </sdpi-item>
+        <div class="hint">List is read live from HWiNFO's VSB registry when this pane opens; the refresh
+            icon re-reads it. Requires HWiNFO64 with Shared Memory Support (VSB) enabled.</div>
+        <div class="divider"></div>
+        <sdpi-item label="Decimals">
+            <sdpi-range id="rDecimals" min="0" max="6" step="1" showlabels></sdpi-range>
+        </sdpi-item>
+        <sdpi-item label="Divisor">
+            <sdpi-textfield id="tDivisor" placeholder="1"></sdpi-textfield>
+        </sdpi-item>
+        <sdpi-item label="Unit">
+            <sdpi-textfield id="tUnit" placeholder="(auto from sensor)"></sdpi-textfield>
+        </sdpi-item>
+        <div class="hint">The formatting trio adapts any sensor type: MEM tile = divisor 1024, unit GB,
+            decimals 1. The graph plots the DISPLAYED value, so graphMax uses the same units (MEM: 32).</div>
+    </div>
+
+    <div class="tab" id="tabLayout">
+        <sdpi-item label="Title">
+            <sdpi-textfield id="tTitle" placeholder="MEM"></sdpi-textfield>
+        </sdpi-item>
+        <sdpi-item label="Title Size">
+            <sdpi-range id="rTitleSize" min="14" max="60" step="1" showlabels></sdpi-range>
+        </sdpi-item>
+        <sdpi-item label="Title Position (baseline y, 0-144)">
+            <sdpi-range id="rTitleY" min="0" max="144" step="1" showlabels></sdpi-range>
+        </sdpi-item>
+        <div class="divider"></div>
+        <sdpi-item label="Value Size">
+            <sdpi-range id="rValueSize" min="14" max="80" step="1" showlabels></sdpi-range>
+        </sdpi-item>
+        <sdpi-item label="Value Position (baseline y, 0-144)">
+            <sdpi-range id="rValueY" min="0" max="144" step="1" showlabels></sdpi-range>
+        </sdpi-item>
+        <div class="divider"></div>
+        <sdpi-item label="Font">
+            <sdpi-select id="selFont">
+                <option value="Franklin Gothic">Franklin Gothic</option>
+                <option value="Franklin Gothic Medium">Franklin Gothic Medium</option>
+                <option value="Franklin Gothic Book">Franklin Gothic Book</option>
+                <option value="Arial">Arial</option>
+                <option value="Arial Narrow">Arial Narrow</option>
+                <option value="Segoe UI">Segoe UI</option>
+                <option value="Tahoma">Tahoma</option>
+                <option value="Verdana">Verdana</option>
+                <option value="Trebuchet MS">Trebuchet MS</option>
+                <option value="Consolas">Consolas</option>
+                <option value="Impact">Impact</option>
+            </sdpi-select>
+        </sdpi-item>
+        <sdpi-item label="Font Weight">
+            <sdpi-range id="rFontWeight" min="100" max="900" step="100" showlabels></sdpi-range>
+        </sdpi-item>
+    </div>
+
+    <div class="tab" id="tabStyle">
+        <sdpi-item label="Background">
+            <sdpi-color id="cBackground" default="#000000"></sdpi-color>
+        </sdpi-item>
+        <sdpi-item label="Title">
+            <sdpi-color id="cTitleColor" default="#ffffff"></sdpi-color>
+        </sdpi-item>
+        <sdpi-item label="Value">
+            <sdpi-color id="cValueColor" default="#ffffff"></sdpi-color>
+        </sdpi-item>
+        <div class="divider"></div>
+        <sdpi-item label="OFFLINE Text">
+            <sdpi-color id="cOfflineColor" default="#ff4d4d"></sdpi-color>
+        </sdpi-item>
+        <sdpi-item label="OFFLINE Size">
+            <sdpi-range id="rOfflineSize" min="10" max="60" step="1" showlabels></sdpi-range>
+        </sdpi-item>
+    </div>
+
+    <div class="tab" id="tabGraph">
+        <div class="checkline">
+            <input type="checkbox" id="cGraph" />
+            <label for="cGraph">Show graph (history area chart)</label>
+        </div>
+        <sdpi-item label="Graph Min">
+            <sdpi-textfield id="tGraphMin" placeholder="0"></sdpi-textfield>
+        </sdpi-item>
+        <sdpi-item label="Graph Max">
+            <sdpi-textfield id="tGraphMax" placeholder="100"></sdpi-textfield>
+        </sdpi-item>
+        <div class="divider"></div>
+        <sdpi-item label="Graph Fill">
+            <sdpi-color id="cGraphColor" default="#14532d"></sdpi-color>
+        </sdpi-item>
+        <sdpi-item label="Graph Line">
+            <sdpi-color id="cGraphHighlightColor" default="#4ade80"></sdpi-color>
+        </sdpi-item>
+        <div class="hint">Min/Max are in DISPLAY units (after divisor/unit). Preview shows a flat line at
+            the sensor's current level; the deck tile plots its real history.</div>
+    </div>
+
+    <div class="row">
+        <button type="button" id="btnReset" class="pbtn">Reset to defaults</button>
+        <span class="version" id="verLabel"></span>
+    </div>
+
+    <script>
+        (function () {
+            'use strict';
+            const TR = globalThis.TileRender;
+            const client = (window.SDPIComponents && SDPIComponents.streamDeckClient) || null;
+            const DEFAULTS = TR.defaultSettings();
+
+            let draft = Object.assign({}, DEFAULTS);
+            let sampleMap = new Map();   // sensor label -> {label, value, sample, raw}
+            let offlineMode = false;
+            let online = null;           // null = unknown yet
+
+            const $ = (id) => document.getElementById(id);
+            const els = {
+                sensor: $('selSensor'), decimals: $('rDecimals'), divisor: $('tDivisor'), unit: $('tUnit'),
+                title: $('tTitle'), titleSize: $('rTitleSize'), titleY: $('rTitleY'),
+                valueSize: $('rValueSize'), valueY: $('rValueY'), font: $('selFont'), fontWeight: $('rFontWeight'),
+                background: $('cBackground'), titleColor: $('cTitleColor'), valueColor: $('cValueColor'),
+                offlineColor: $('cOfflineColor'), offlineSize: $('rOfflineSize'),
+                graphEnabled: $('cGraph'), graphMin: $('tGraphMin'), graphMax: $('tGraphMax'),
+                graphColor: $('cGraphColor'), graphHighlightColor: $('cGraphHighlightColor'),
+            };
+            // element key -> settings key (all persisted as strings; graphEnabled as '1'/'0')
+            const BINDS = [
+                ['sensor', 'sensor'], ['decimals', 'decimals'], ['divisor', 'divisor'], ['unit', 'unit'],
+                ['title', 'title'], ['titleSize', 'titleSize'], ['titleY', 'titleY'],
+                ['valueSize', 'valueSize'], ['valueY', 'valueY'], ['font', 'font'], ['fontWeight', 'fontWeight'],
+                ['background', 'background'], ['titleColor', 'titleColor'], ['valueColor', 'valueColor'],
+                ['offlineColor', 'offlineColor'], ['offlineSize', 'offlineSize'],
+                ['graphMin', 'graphMin'], ['graphMax', 'graphMax'],
+                ['graphColor', 'graphColor'], ['graphHighlightColor', 'graphHighlightColor'],
+            ];
+
+            const norm = (v) => (v === null || v === undefined) ? '' : String(v);
+
+            function ensureFontOption(v) {
+                const sel = els.font;
+                if (!v) return;
+                for (const opt of sel.options || []) if (opt.value === v) return;
+                const o = document.createElement('option');
+                o.value = v;
+                o.textContent = v + ' (custom)';
+                sel.appendChild(o);
+            }
+
+            function applySensorValue() {
+                // sdpi-select is a custom element wrapping an inner <select>
+                // (shadow DOM): drive the component's value property, not
+                // sel.options. If the option isn't rendered yet this is a
+                // no-op; onUiMessage re-runs this when the list arrives.
+                const sel = els.sensor;
+                if (!sel) return;
+                const want = draft.sensor || '';
+                if (!want) return;
+                try { sel.value = want; } catch (e) { /* settles on next render */ }
+            }
+
+            // Programmatic updates must not be mistaken for user edits: component
+            // events fired while we set .value would otherwise read back empty
+            // strings and wipe the draft (observed headless 2026-12-18).
+            let applying = false;
+            function applyDraftToControls() {
+                applying = true;
+                try {
+                    for (const [elKey, settingKey] of BINDS) {
+                        const el = els[elKey];
+                        if (!el) continue;
+                        if (elKey === 'font') ensureFontOption(draft[settingKey]);
+                        el.value = draft[settingKey];
+                    }
+                    els.graphEnabled.checked = draft.graphEnabled === '1' || draft.graphEnabled === true;
+                    applySensorValue();
+                } finally {
+                    applying = false;
+                }
+            }
+
+            function readControlsIntoDraft() {
+                for (const [elKey, settingKey] of BINDS) {
+                    const el = els[elKey];
+                    if (el) draft[settingKey] = norm(el.value);
+                }
+                draft.graphEnabled = els.graphEnabled.checked ? '1' : '0';
+            }
+
+            let persistTimer = null;
+            function persist() {
+                // Single write path: full-object setSettings, so the persisted
+                // JSON is exactly the schema (all strings) — no partial merges,
+                // no stale keys. Debounced for range drags.
+                if (!client || typeof client.setSettings !== 'function') return;
+                clearTimeout(persistTimer);
+                persistTimer = setTimeout(() => {
+                    try {
+                        const r = client.setSettings(Object.assign({}, draft));
+                        if (r && typeof r.catch === 'function') r.catch(() => {});
+                    } catch (e) { /* pane closed mid-write */ }
+                }, 120);
+            }
+
+            function renderPreview() {
+                const img = $('prevImg');
+                const cap = $('prevCaption');
+                const settings = Object.assign({}, DEFAULTS, draft);
+                if (offlineMode) {
+                    img.src = TR.renderOffline(settings);
+                    cap.textContent = (draft.title || 'tile') + ' — OFFLINE preview (what the tile shows when HWiNFO64 is not running)';
+                    return;
+                }
+                const item = sampleMap.get(draft.sensor);
+                let valueText = '—';
+                let gb = null;
+                if (item) {
+                    const f = TR.formatValue(settings, item.sample, item.raw);
+                    valueText = f.display;
+                    gb = new TR.GraphBuffer();
+                    const min = parseFloat(settings.graphMin);
+                    const max = parseFloat(settings.graphMax);
+                    for (let i = 0; i < 30; i++) gb.push(f.graphValue, min, max);
+                }
+                img.src = TR.renderTile(settings, valueText, gb);
+                if (item) {
+                    cap.textContent = (draft.title || 'tile') + ' — ' + draft.sensor + ': ' + valueText +
+                        (online === false ? '  (HWiNFO offline — last known sample)' : '');
+                } else {
+                    cap.textContent = (draft.title || 'tile') +
+                        (draft.sensor ? ' — ' + draft.sensor : '') + ' — ' +
+                        (online === false
+                            ? 'HWiNFO64 offline: no live sample. Start it with VSB enabled, then refresh.'
+                            : 'select a sensor to preview its live value');
+                }
+            }
+
+            function updateBanner() {
+                const b = $('banner');
+                if (online === false) {
+                    b.hidden = false;
+                    b.textContent = 'HWiNFO64 is not running (or its VSB registry is not readable). Tiles will show OFFLINE and the sensor list is empty. Start HWiNFO64 with Shared Memory Support (VSB) enabled, then use the refresh icon next to the sensor selector.';
+                } else if (online === true && sampleMap.size === 0) {
+                    b.hidden = false;
+                    b.textContent = 'HWiNFO64 is running but no sensors were found in the VSB registry. Check that Shared Memory Support is enabled in HWiNFO settings, then use the refresh icon.';
+                } else {
+                    b.hidden = true;
+                }
+            }
+
+            // --- knob events -------------------------------------------------
+            function onKnobChanged() {
+                if (applying) return;   // programmatic set, not a user edit
+                readControlsIntoDraft();
+                renderPreview();
+                persist();
+            }
+            for (const elKey of Object.keys(els)) {
+                const el = els[elKey];
+                if (!el) continue;
+                if (elKey === 'graphEnabled') {
+                    el.addEventListener('change', onKnobChanged);
+                } else {
+                    el.addEventListener('valuechange', onKnobChanged);
+                    el.addEventListener('change', onKnobChanged);
+                    el.addEventListener('input', onKnobChanged);
+                }
+            }
+
+            // --- tabs (pattern proven by the store plugin's inspector) -------
+            document.querySelectorAll('.tab-button').forEach((button) => {
+                button.addEventListener('click', () => {
+                    const tab = button.getAttribute('data-tab');
+                    document.querySelectorAll('.tab-button').forEach((b) => b.classList.remove('active'));
+                    document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
+                    button.classList.add('active');
+                    const target = document.getElementById(tab);
+                    if (target) target.classList.add('active');
+                });
+            });
+
+            // --- live/offline preview toggle + reset -------------------------
+            $('btnLive').addEventListener('click', () => {
+                offlineMode = false;
+                $('btnLive').classList.add('active');
+                $('btnOffline').classList.remove('active');
+                renderPreview();
+            });
+            $('btnOffline').addEventListener('click', () => {
+                offlineMode = true;
+                $('btnOffline').classList.add('active');
+                $('btnLive').classList.remove('active');
+                renderPreview();
+            });
+            $('btnReset').addEventListener('click', () => {
+                draft = Object.assign({}, DEFAULTS);
+                applyDraftToControls();
+                renderPreview();
+                persist();
+            });
+
+            // --- app <-> inspector wiring ------------------------------------
+            function onUiMessage(t) {
+                const p = t && t.payload;
+                if (!p || p.event !== 'populateSensorList') return;
+                const items = Array.isArray(p.items) ? p.items : [];
+                sampleMap = new Map();
+                for (const it of items) {
+                    if (it && it.value !== undefined) sampleMap.set(it.value, it);
+                }
+                online = p.offline === true ? false : true;
+                // The library populates the select from the same payload; make
+                // sure our draft's current sensor ends up selected.
+                applySensorValue();
+                updateBanner();
+                renderPreview();
+            }
+
+            function subscribeUiMessages(fn) {
+                // sdpi exposes per-event observables on the client; be defensive
+                // across library versions (fall back to the raw message bus).
+                const obs = client && (client.sendToPropertyInspector ||
+                    (client.message && client.message.sendToPropertyInspector) ||
+                    (client.message && client.message));
+                if (obs && typeof obs.subscribe === 'function') {
+                    try { obs.subscribe(fn); return true; } catch (e) { return false; }
+                }
+                return false;
+            }
+
+            function onSettings(t) {
+                const s = t && t.payload && t.payload.settings;
+                if (!s || typeof s !== 'object') return;
+                draft = Object.assign({}, DEFAULTS, s);
+                applyDraftToControls();
+                renderPreview();
+            }
+
+            function init() {
+                $('verLabel').textContent = 'renderer ' + TR.RENDERER_VERSION;
+                if (client) {
+                    if (client.didReceiveSettings && typeof client.didReceiveSettings.subscribe === 'function') {
+                        try { client.didReceiveSettings.subscribe(onSettings); } catch (e) { /* standalone page */ }
+                    }
+                    subscribeUiMessages(onUiMessage);
+                    // Belt-and-suspenders: ask for settings + sensor state directly,
+                    // in case an event raced ahead of our subscriptions.
+                    if (typeof client.get === 'function') {
+                        client.get('getSettings', 'didReceiveSettings',
+                            (m) => m && m.event === 'didReceiveSettings', {})
+                            .then(onSettings)
+                            .catch(() => {});
+                        client.get('sendToPlugin', 'sendToPropertyInspector',
+                            (m) => m && m.payload && m.payload.event === 'populateSensorList',
+                            { event: 'populateSensorList' })
+                            .then(onUiMessage)
+                            .catch(() => {});
+                    }
+                }
+                applyDraftToControls();
+                renderPreview();
+                updateBanner();
+
+                // Test hook for headless verification (read-mostly; setKnob is
+                // the same path a user edit takes).
+                window.__inspector = {
+                    get draft() { return Object.assign({}, draft); },
+                    get sampleCount() { return sampleMap.size; },
+                    get online() { return online; },
+                    get hasClient() { return !!client; },
+                    setKnob(k, v) { draft[k] = norm(v); applyDraftToControls(); renderPreview(); persist(); },
+                    previewSrc() { const i = $('prevImg'); return i ? i.src : ''; },
+                    version: TR.RENDERER_VERSION,
+                };
+            }
+
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', init);
+                window.addEventListener('load', () => { applyDraftToControls(); renderPreview(); });
+            } else {
+                init();
+            }
+        })();
+    </script>
+</body>
+
+</html>

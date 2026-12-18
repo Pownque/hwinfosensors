@@ -1,0 +1,10 @@
+# Dependencies — installed per machine (see README "Install"); never committed.
+node_modules/
+
+# Runtime artifacts
+logs/
+*.log
+
+# Editor / OS noise
+Thumbs.db
+desktop.ini

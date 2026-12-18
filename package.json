@@ -1,0 +1,9 @@
+{
+  "name": "hwinfosensors-plugin",
+  "private": true,
+  "type": "module",
+  "version": "1.1.0",
+  "dependencies": {
+    "@elgato/streamdeck": "^3.0.8"
+  }
+}
