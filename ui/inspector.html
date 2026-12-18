@@ -74,6 +74,17 @@
     </div>
 
     <div class="tab" id="tabLayout">
+        <sdpi-item label="Text position">
+            <sdpi-select id="selPosition">
+                <option value="centered">Centered — angled stand (default)</option>
+                <option value="raised">Raised — flat on desk</option>
+                <option value="custom">Custom — manual positions</option>
+            </sdpi-select>
+        </sdpi-item>
+        <div class="hint">Centered balances the title + value block on the key — the angled-stand
+            default. Raised lifts it for a deck lying flat on the desk. Fine-tune with the position
+            sliders below; hand edits switch to Custom.</div>
+        <div class="divider"></div>
         <sdpi-item label="Title">
             <sdpi-textfield id="tTitle" placeholder="MEM"></sdpi-textfield>
         </sdpi-item>
@@ -292,6 +303,30 @@
                 schemeSel.addEventListener('change', onSchemeChoice);
             }
 
+            // --- text position presets (v1.3.0.0) ----------------------------
+            // Centered (angled-stand default) / Raised (flat-on-desk): canonical
+            // titleY/valueY pairs. The select is STATE, not storage — positions
+            // live in titleY/valueY like always; picking a preset fills both
+            // knobs at once, and manual slider edits read back as Custom.
+            const positionSel = $('selPosition');
+            let lastProgrammaticPosition = null;   // echo guard for our own select sets
+            function onPositionChoice() {
+                if (applying) return;
+                const v = norm(positionSel && positionSel.value);
+                if (!v || v === 'custom') return;            // Custom = manual, nothing to apply
+                if (v === lastProgrammaticPosition) return;  // echo of our own programmatic set
+                const patch = TR.applyPositionPreset(v);
+                if (!patch) return;
+                Object.assign(draft, patch);
+                applyDraftToControls();
+                renderPreview();
+                persist();
+            }
+            if (positionSel) {
+                positionSel.addEventListener('valuechange', onPositionChoice);
+                positionSel.addEventListener('change', onPositionChoice);
+            }
+
             function ensureFontOption(v) {
                 const sel = els.font;
                 if (!v) return;
@@ -357,6 +392,10 @@
                     if (schemeSel) {
                         lastProgrammaticScheme = draft.colorScheme || 'auto';
                         schemeSel.value = lastProgrammaticScheme;
+                    }
+                    if (positionSel) {
+                        lastProgrammaticPosition = TR.positionPresetFor(draft);
+                        positionSel.value = lastProgrammaticPosition;
                     }
                     applySensorValue();
                 } finally {
@@ -447,6 +486,7 @@
             function applyKnobChange(key) {
                 let schemeApplied = false;
                 let formatApplied = false;
+                let positionSync = false;
                 if (key === 'sensor') {
                     // Per-sensor format memory (v1.2.0.2, owner decision D5):
                     // save the format package under the sensor we're leaving,
@@ -477,8 +517,12 @@
                 } else if (key === 'graphColor' || key === 'graphHighlightColor') {
                     // Hand-editing graph colors means manual colors from here on
                     if (draft.colorScheme !== 'custom') draft.colorScheme = 'custom';
+                } else if (key === 'titleY' || key === 'valueY') {
+                    // Manual position edit: keep the preset select honest — it
+                    // shows Custom unless the values land back on a preset pair.
+                    positionSync = true;
                 }
-                if (schemeApplied || formatApplied) applyDraftToControls();   // reflect applied changes in the knobs
+                if (schemeApplied || formatApplied || positionSync) applyDraftToControls();   // reflect applied changes in the knobs
                 renderPreview();
                 updateSchemeNote();
                 persist();
@@ -631,6 +675,15 @@
                     previewSrc() { const i = $('prevImg'); return i ? i.src : ''; },
                     // Format-memory introspection (v1.2.0.2):
                     formatBook() { return TR.parseFormatMap(draft.formatMap); },
+                    // Position-preset hooks (v1.3.0.0; same path the select runs):
+                    setPositionPreset(v) {
+                        const patch = TR.applyPositionPreset(norm(v));
+                        if (!patch) return;
+                        Object.assign(draft, patch);
+                        applyDraftToControls(); renderPreview(); persist();
+                    },
+                    positionPreset() { return TR.positionPresetFor(draft); },
+                    positionSelectValue() { return positionSel ? positionSel.value : null; },
                     textfieldValue(id) {
                         const el = $(id);
                         if (!el) return null;

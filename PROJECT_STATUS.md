@@ -1,6 +1,31 @@
 # PROJECT_STATUS — HWiNFO Sensor Tiles (Stream Deck)
 
-**Snapshot (2026-12-18): v1.2.0.2** — per-sensor format memory + inspector textfield fix;
+**Snapshot (2026-12-18): v1.3.0.0** — text position presets + centered defaults; owner test
+run 1 PASSED (v1.2.0.2); `RENDERER_VERSION = cleanroom-1.3.0`; 69/69 tests.
+**Deploy status: DEPLOYED + VERIFIED 2026-12-18 19:21Z** — kill-window deploy on owner GO:
+backup `backup-installed-hwinfosensors-v1.2.0.2-pre-v1300-20261218` → kill (count 0) →
+copy 5 files → restart. Post-restart: renderer cleanroom-1.3.0 line, 6/6 willAppear live,
+imgSkips=0, zero errors, source↔installed parity 5/5, profile manifest audit — tile
+positions byte-intact (5×35/91 + MEM 35/81), formatMap absent (lazy build armed), color
+schemes unchanged (3 auto / 3 legacy). Owner Run 2 (6-item suite, tools README) pending
+→ push GO.
+
+**v1.3.0.0 (2026-12-18 ~14:00 ET):** text position presets (owner ask): most decks sit on
+the angled stand (centered text reads best); a flat-on-desk deck is viewed at a shallow
+angle (raised text reads better — the owner's layout, no angled stand). `POSITION_PRESETS`:
+centered {titleY 49, valueY 105} — the title+value block optically centered on the 144 px
+canvas (~31 px margins at default font sizes) — and raised {titleY 35, valueY 91} — the
+v1.2.x default = the owner's proven flat-desk look, 14 px higher. New-tile defaults are now
+CENTERED; existing tiles keep their persisted positions (nothing migrates — the owner's
+five 35/91 tiles and MEM 35/81 stay exactly as tuned). Inspector Layout tab: "Text
+position" select (Centered / Raised / Custom) — picking a preset fills both knobs at once;
+manual slider edits read back as Custom (the select mirrors `positionPresetFor(draft)`, so
+the owner's 35/91 tiles honestly show "Raised"). Pure renderer functions
+(`positionPresetFor` / `applyPositionPreset` + `POSITION_PRESETS`) + 5 unit tests; goldens
+re-seeded after inspecting position-only diffs (7/7 y-attribute-only shifts); classic build
+regenerated (33 exports).
+
+**Previous snapshot — v1.2.0.2 (2026-12-18):** per-sensor format memory + inspector textfield fix;
 owner test run 1 PASSED (gear loop + color schemes + deck sweep); `RENDERER_VERSION =
 cleanroom-1.2.0`; 64/64 tests.
 

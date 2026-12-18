@@ -36,7 +36,7 @@
 // No SDK / no child_process here: pure functions, unit-testable in isolation
 // (tests/tile-render.test.mjs — run `node --test tests/` from the plugin dir).
 
-const RENDERER_VERSION = 'cleanroom-1.2.0';
+const RENDERER_VERSION = 'cleanroom-1.3.0';
 const TILE = 144;
 const GRAPH_SAMPLES = 73; // ~2.4 min of history at the 2 s poll cadence
 
@@ -73,11 +73,11 @@ function defaultSettings() {
     // title block
     titleColor: '#ffffff',
     titleSize: '26',
-    titleY: '35',          // baseline y; numeric, or top/middle/bottom
+    titleY: '49',          // baseline y; numeric, or top/middle/bottom (centered preset pair, v1.3.0.0)
     // value block
     valueColor: '#ffffff',
     valueSize: '38',
-    valueY: '91',          // baseline y; numeric, or top/middle/bottom
+    valueY: '105',         // baseline y; numeric, or top/middle/bottom (centered preset pair, v1.3.0.0)
     // offline block (our addition — the store plugin has no offline state)
     offlineColor: '#ff4d4d',
     offlineSize: '26',
@@ -339,6 +339,39 @@ function baselineY(fontSize, align) {
   return Number.isFinite(y) ? y : TILE / 2;
 }
 
+// ------------------------------------------------- text position presets (v1.3.0.0)
+// Owner ask (2026-12-18): most decks sit on the angled stand (keys face the
+// user — a centered title+value block reads best); a deck lying FLAT on the
+// desk is viewed at a shallow angle, and lifting the block improves it (the
+// owner's flat-desk layout: his tiles run the raised pair). Canonical PAIRS
+// on the 144 px canvas: 'centered' optically balances the block (~31 px
+// margins top/bottom at the default font sizes); 'raised' is the v1.2.x
+// default — the owner's proven flat-desk look, 14 px higher. Presets are
+// starting points: the manual knobs stay, and any other combination reads as
+// 'custom'. Existing tiles keep their persisted positions — nothing migrates.
+const POSITION_PRESETS = {
+  centered: { titleY: '49', valueY: '105' },
+  raised:   { titleY: '35', valueY: '91' },
+};
+
+// Which preset the current positions match: 'centered' | 'raised' | 'custom'.
+function positionPresetFor(settings) {
+  const s = settings && typeof settings === 'object' ? settings : {};
+  const t = String(s.titleY ?? '').trim();
+  const v = String(s.valueY ?? '').trim();
+  for (const name of Object.keys(POSITION_PRESETS)) {
+    const p = POSITION_PRESETS[name];
+    if (t === p.titleY && v === p.valueY) return name;
+  }
+  return 'custom';
+}
+
+// Position patch for a preset (fresh copy); unknown name => null.
+function applyPositionPreset(name) {
+  const p = POSITION_PRESETS[name];
+  return p ? Object.assign({}, p) : null;
+}
+
 // ---------------------------------------------------------- VSB registry I/O
 // HWiNFO exports sensor rows to HKCU\Software\HWiNFO64\VSB as
 // Label<N> / Value<N> / ValueRaw<N> REG_SZ entries; `reg query` stdout is
@@ -585,6 +618,9 @@ function valueTextOf(rec) {
     saveFormatUnder,
     formatPatchFor,
     baselineY,
+    POSITION_PRESETS,
+    positionPresetFor,
+    applyPositionPreset,
     repairDegree,
     parseVsbOutput,
     findSensor,

@@ -20,6 +20,7 @@ import {
   schemePatch, applyScheme, normalizeSettings,
   FORMAT_KEYS, formatDefaultsFor, parseFormatMap, stringifyFormatMap,
   saveFormatUnder, formatPatchFor,
+  POSITION_PRESETS, positionPresetFor, applyPositionPreset,
 } from '../bin/tile-render.mjs';
 
 const S = (over = {}) => Object.assign(defaultSettings(), over);
@@ -399,6 +400,48 @@ test('scheme-applied tile renders with the palette colors in the SVG', () => {
   const svg = decodeDataUri(renderTile(s, '60\u00B0C', warmed(60, 0, 100)));
   assert.ok(svg.includes('#005128'));
   assert.ok(svg.includes('#2fb000'));
+});
+
+// ------------------------------------------------- text position presets (v1.3.0.0)
+
+test('position presets: canonical centered + raised pairs', () => {
+  assert.deepEqual(POSITION_PRESETS.centered, { titleY: '49', valueY: '105' });
+  assert.deepEqual(POSITION_PRESETS.raised, { titleY: '35', valueY: '91' });
+});
+
+test('positionPresetFor: matches pairs exactly, else custom', () => {
+  assert.equal(positionPresetFor({ titleY: '49', valueY: '105' }), 'centered');
+  assert.equal(positionPresetFor({ titleY: '35', valueY: '91' }), 'raised');
+  assert.equal(positionPresetFor({ titleY: '35', valueY: '81' }), 'custom');   // owner's MEM tune
+  assert.equal(positionPresetFor({ titleY: '49', valueY: '91' }), 'custom');   // mixed pair
+  assert.equal(positionPresetFor({ titleY: ' 49 ', valueY: ' 105 ' }), 'centered'); // trimmed
+  assert.equal(positionPresetFor({}), 'custom');
+  assert.equal(positionPresetFor(null), 'custom');
+  assert.equal(positionPresetFor(undefined), 'custom');
+});
+
+test('applyPositionPreset: fresh copy each call; unknown name => null', () => {
+  const p = applyPositionPreset('raised');
+  assert.deepEqual(p, { titleY: '35', valueY: '91' });
+  p.titleY = '0';                       // mutating the copy must not touch the source
+  assert.equal(POSITION_PRESETS.raised.titleY, '35');
+  assert.equal(applyPositionPreset('nope'), null);
+  assert.equal(applyPositionPreset('custom'), null);   // 'custom' is a UI state, not a preset
+});
+
+test('defaults are centered (v1.3.0.0): fresh tiles get the angled-stand layout', () => {
+  const d = defaultSettings();
+  assert.equal(d.titleY, '49');
+  assert.equal(d.valueY, '105');
+  assert.equal(positionPresetFor(d), 'centered');
+});
+
+test('preset round-trip through renderTile: centered vs raised shift both baselines 14px', () => {
+  const ys = (uri) => (decodeDataUri(uri).match(/<text [^>]*y="(\d+)"/g) || [])
+    .map((m) => Number(m.match(/y="(\d+)"/)[1]));
+  const s = defaultSettings();
+  assert.deepEqual(ys(renderTile(s, '50%', null)), [49, 105]);            // title, value
+  assert.deepEqual(ys(renderTile(Object.assign({}, s, applyPositionPreset('raised')), '50%', null)), [35, 91]);
 });
 
 // ---------------------------------------------------------------- goldens
