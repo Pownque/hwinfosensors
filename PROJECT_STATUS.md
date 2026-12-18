@@ -1,6 +1,27 @@
 # PROJECT_STATUS — HWiNFO Sensor Tiles (Stream Deck)
 
-**Snapshot (2026-12-18):** v1.2.0.0 — vendor-aware color schemes (owner ask),
+**Snapshot (2026-12-18): v1.2.0.2** — per-sensor format memory + inspector textfield fix;
+owner test run 1 PASSED (gear loop + color schemes + deck sweep); `RENDERER_VERSION =
+cleanroom-1.2.0`; 64/64 tests.
+
+**v1.2.0.2 (2026-12-18 ~13:50 ET):** per-sensor format memory + textfield fix — from the
+owner's first real test run (gear loop + color schemes + deck sweep all PASS; one finding:
+switching a sensor kept the OLD sensor's display format — a hand-tuned GB package divided a
+% reading into "0.0GB"). Design (owner decision D5, "remember per sensor"): each tile keeps
+a format book (`formatMap`: sensor label → {divisor, unit, decimals, graphMin, graphMax}) in
+its settings; switching a sensor saves the current format under the old sensor and loads the
+new sensor's entry (first visit = family defaults: memory labels get a GB package, everything
+else native units on a 0–100 graph); manual format edits save under the CURRENT sensor.
+Legacy tiles (no book) build it lazily on the first switch — nothing is ever lost.
+Corruption-tolerant: a malformed book parses to empty, never bricks the inspector. Also
+fixed: `sdpi-textfield` values not repainting the shadow-DOM input in the app webview (Title
+looked empty; the draft always held the value) — textfields now get their value pushed into
+the inner input directly (`syncComponentInput()`). 64/64 tests (10 new); verified headless
+(WS harness + browser drive: 12 checks — live GB→%→GB round-trip, per-sensor save, revert,
+textfield reflection) and deployed on the physical deck (renderer line + 6/6 willAppear +
+imgSkips=0 + zero errors; profile settings byte-intact, books build lazily on first switch).
+
+**Previous snapshot — v1.2.0.0 (2026-12-18):** vendor-aware color schemes (owner ask),
 on top of the v1.1.0.1 hotfix (`RENDERER_VERSION = cleanroom-1.1.0`):
 - **Registry vendor detection** (one-shot, promise-cached): CPU from
   `VendorIdentifier`, GPU vendors from the display-adapter class

@@ -31,7 +31,7 @@
 // No SDK / no child_process here: pure functions, unit-testable in isolation
 // (tests/tile-render.test.mjs — run `node --test tests/` from the plugin dir).
 
-export const RENDERER_VERSION = 'cleanroom-1.1.0';
+export const RENDERER_VERSION = 'cleanroom-1.2.0';
 export const TILE = 144;
 export const GRAPH_SAMPLES = 73; // ~2.4 min of history at the 2 s poll cadence
 
@@ -92,6 +92,13 @@ export function defaultSettings() {
     // colors, never auto-overwritten. Settings persisted before this field
     // existed normalize to 'custom' — see normalizeSettings().
     colorScheme: 'auto',
+    // per-sensor format memory (v1.2.0.2): JSON string mapping sensor label
+    // -> {decimals, divisor, unit, graphMin, graphMax}. Switching a tile's
+    // sensor saves the current format under the old sensor and loads the new
+    // sensor's saved format (or category defaults on first visit). Legacy
+    // settings carry '' — the book builds lazily on the first switch, so
+    // hand-tuned formats (owner's MEM tile: ÷1024 GB) are never lost.
+    formatMap: '',
   };
 }
 
@@ -230,6 +237,87 @@ export function normalizeSettings(incoming) {
   const merged = Object.assign(defaultSettings(), src);
   if (Object.keys(src).length > 0 && !('colorScheme' in src)) merged.colorScheme = 'custom';
   return merged;
+}
+
+// ------------------------------------------------- per-sensor format memory (v1.2.0.2)
+// Owner test 2026-12-18: switching a tile's sensor kept the OLD sensor's
+// display format — the MEM tile's hand-tuned GB package (÷1024, "GB", 1
+// decimal, graph 0–32) turned a % sensor into "0.0GB" (19.7 ÷ 1024). Format
+// is a package (divisor/unit/decimals + graph range) and must move with the
+// sensor, but hand tuning must never be lost. Design (owner decision D5):
+// each tile keeps a per-sensor format book under settings key `formatMap`
+// (JSON string). On sensor switch: save the current format under the old
+// sensor, load the new sensor's entry — or sensible category defaults on
+// first visit. Manual edits to any format knob save under the CURRENT
+// sensor, so tuning sticks per sensor. All functions pure; the inspector
+// orchestrates (applyKnobChange('sensor') and the format-knob path).
+
+export const FORMAT_KEYS = ['decimals', 'divisor', 'unit', 'graphMin', 'graphMax'];
+
+// First-visit defaults by sensor family. Memory-ish labels get the GB
+// package (raw VSB memory values are MB; a native-MB display is a wall of
+// digits — the owner's tuned MEM tile proves GB reads best). Everything
+// else (%, °C, counts) takes the sensor's NATIVE unit (unit '' => formatValue
+// pulls the token from HWiNFO's formatted value) with a 0–100 graph band.
+// Exotic scales (fan RPM, wattage) start here too and get tuned once — the
+// book remembers the tuning per sensor from then on.
+export function formatDefaultsFor(sensorLabel) {
+  const lower = String(sensorLabel ?? '').toLowerCase();
+  if (/memory|\bram\b|vram|swap|pagefile/.test(lower)) {
+    return { unit: 'GB', divisor: '1024', decimals: '1', graphMin: '0', graphMax: '64' };
+  }
+  return { unit: '', divisor: '1', decimals: '0', graphMin: '0', graphMax: '100' };
+}
+
+// Safe JSON parse for the book: '' / malformed / non-object => empty book.
+// A corrupt string must never brick the inspector — worst case the tile
+// falls back to defaults and the book rebuilds on the next switch.
+export function parseFormatMap(json) {
+  if (!json) return {};
+  try {
+    const v = JSON.parse(json);
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+export function stringifyFormatMap(map) {
+  try {
+    return JSON.stringify(map && typeof map === 'object' ? map : {});
+  } catch (e) {
+    return '';
+  }
+}
+
+// Save the current settings' format package under a sensor label. Pure:
+// returns a new map. Empty/whitespace label => unchanged copy (nothing to
+// key the entry on). Only FORMAT_KEYS are stored — titles and colors live
+// in the tile settings, not in the book.
+export function saveFormatUnder(map, sensorLabel, settings) {
+  const out = Object.assign({}, map && typeof map === 'object' ? map : {});
+  const label = String(sensorLabel ?? '').trim();
+  if (!label) return out;
+  const s = settings && typeof settings === 'object' ? settings : {};
+  const entry = {};
+  for (const k of FORMAT_KEYS) entry[k] = String(s[k] ?? '');
+  out[label] = entry;
+  return out;
+}
+
+// The format patch to apply for a sensor: its saved entry if the book has
+// one, otherwise category defaults. Accepts the map as object OR the
+// persisted JSON string. Always returns all FORMAT_KEYS.
+export function formatPatchFor(map, sensorLabel) {
+  const book = map && typeof map === 'object' ? map : parseFormatMap(map);
+  const label = String(sensorLabel ?? '').trim();
+  const entry = label ? book[label] : null;
+  if (entry && typeof entry === 'object') {
+    const patch = {};
+    for (const k of FORMAT_KEYS) patch[k] = String(entry[k] ?? '');
+    return patch;
+  }
+  return formatDefaultsFor(label);
 }
 
 // ------------------------------------------------------------- text layout

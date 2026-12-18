@@ -2,7 +2,7 @@
   "name": "hwinfosensors-plugin",
   "private": true,
   "type": "module",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "dependencies": {
     "@elgato/streamdeck": "^3.0.8"
   }

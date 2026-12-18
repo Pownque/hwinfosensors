@@ -67,8 +67,10 @@
         <sdpi-item label="Unit">
             <sdpi-textfield id="tUnit" placeholder="(auto from sensor)"></sdpi-textfield>
         </sdpi-item>
-        <div class="hint">The formatting trio adapts any sensor type: MEM tile = divisor 1024, unit GB,
-            decimals 1. The graph plots the DISPLAYED value, so graphMax uses the same units (MEM: 32).</div>
+        <div class="hint">Format follows the sensor: each sensor keeps its own decimals/divisor/unit and
+            graph range on this tile — switching saves the old sensor's setup and loads this one's (first
+            visit uses sensible defaults: memory in GB, everything else native). The graph plots the
+            DISPLAYED value, so graphMax uses the same units (MEM: 32).</div>
     </div>
 
     <div class="tab" id="tabLayout">
@@ -187,6 +189,10 @@
             // tile's identity). Null = no settings received yet (standalone
             // page) — revert falls back to DEFAULTS there.
             let sessionSnapshot = null;
+            // Sensor the draft held before the current switch — the format
+            // book keys the outgoing sensor's format under this (v1.2.0.2).
+            let lastSensorDraft = '';
+            const FORMAT_KEY_SET = new Set(TR.FORMAT_KEYS || ['decimals', 'divisor', 'unit', 'graphMin', 'graphMax']);
 
             const $ = (id) => document.getElementById(id);
             const els = {
@@ -319,6 +325,24 @@
             // events fired while we set .value would otherwise read back empty
             // strings and wipe the draft (observed headless 2026-12-18).
             let applying = false;
+            // sdpi-textfield keeps its visible <input> in shadow DOM; in the
+            // app's webview a programmatic .value set did not always repaint it
+            // (owner screenshot 2026-12-18: the Title field rendered empty while
+            // the draft held the value — the component's value getter stays
+            // correct, so this was cosmetic, not data loss). Push the value into
+            // the inner input directly: assignment fires no events, so it cannot
+            // feed back into the draft. Only textfields; ranges/selects own
+            // their own sync.
+            const TEXTFIELD_KEYS = new Set(['divisor', 'unit', 'title', 'graphMin', 'graphMax']);
+            function syncComponentInput(el, v) {
+                try {
+                    const root = el && el.shadowRoot;
+                    const inner = root && root.querySelector('input, textarea');
+                    if (!inner) return;
+                    const s = v === null || v === undefined ? '' : String(v);
+                    if (inner.value !== s) inner.value = s;
+                } catch (e) { /* component internals differ — property set stands */ }
+            }
             function applyDraftToControls() {
                 applying = true;
                 try {
@@ -327,6 +351,7 @@
                         if (!el) continue;
                         if (elKey === 'font') ensureFontOption(draft[settingKey]);
                         el.value = draft[settingKey];
+                        if (TEXTFIELD_KEYS.has(elKey)) syncComponentInput(el, draft[settingKey]);
                     }
                     els.graphEnabled.checked = draft.graphEnabled === '1' || draft.graphEnabled === true;
                     if (schemeSel) {
@@ -421,14 +446,39 @@
             // the scheme rules a real user edit hits):
             function applyKnobChange(key) {
                 let schemeApplied = false;
+                let formatApplied = false;
                 if (key === 'sensor') {
+                    // Per-sensor format memory (v1.2.0.2, owner decision D5):
+                    // save the format package under the sensor we're leaving,
+                    // load the package for the sensor we're entering (saved
+                    // entry, or category defaults on first visit). The change
+                    // handler already read the controls into draft, so draft
+                    // still carries the old sensor's format when we save it.
+                    const oldSensor = lastSensorDraft;
+                    const newSensor = norm(draft.sensor);
+                    if (oldSensor && oldSensor !== newSensor) {
+                        draft.formatMap = TR.stringifyFormatMap(
+                            TR.saveFormatUnder(TR.parseFormatMap(draft.formatMap), oldSensor, draft));
+                    }
+                    if (newSensor) {
+                        Object.assign(draft, TR.formatPatchFor(TR.parseFormatMap(draft.formatMap), newSensor));
+                        formatApplied = true;
+                    }
+                    lastSensorDraft = newSensor;
                     // Auto scheme follows the newly picked sensor (v1.2.0.0)
                     schemeApplied = draft.colorScheme === 'auto' && autoApplySchemeForCurrentSensor();
+                } else if (FORMAT_KEY_SET.has(key)) {
+                    // Hand-tuned format = this sensor's setup on this tile:
+                    // remember it per sensor so switching away and back restores it.
+                    if (draft.sensor) {
+                        draft.formatMap = TR.stringifyFormatMap(
+                            TR.saveFormatUnder(TR.parseFormatMap(draft.formatMap), draft.sensor, draft));
+                    }
                 } else if (key === 'graphColor' || key === 'graphHighlightColor') {
                     // Hand-editing graph colors means manual colors from here on
                     if (draft.colorScheme !== 'custom') draft.colorScheme = 'custom';
                 }
-                if (schemeApplied) applyDraftToControls();   // reflect scheme colors in the knobs
+                if (schemeApplied || formatApplied) applyDraftToControls();   // reflect applied changes in the knobs
                 renderPreview();
                 updateSchemeNote();
                 persist();
@@ -477,6 +527,7 @@
                 // and title and leave a faceless NO SENSOR tile.
                 const base = sessionSnapshot || {};
                 draft = TR.normalizeSettings(base);
+                lastSensorDraft = draft.sensor || '';
                 applyDraftToControls();
                 renderPreview();
                 persist();
@@ -527,6 +578,7 @@
                 // field existed keep their hand-tuned colors as 'custom' — auto
                 // never repaints a tile the owner configured by hand.
                 draft = TR.normalizeSettings(s);
+                lastSensorDraft = draft.sensor || '';
                 applyDraftToControls();
                 renderPreview();
                 updateSchemeNote();
@@ -577,6 +629,14 @@
                     },
                     schemeNote() { const n = $('schemeNote'); return n ? n.textContent : ''; },
                     previewSrc() { const i = $('prevImg'); return i ? i.src : ''; },
+                    // Format-memory introspection (v1.2.0.2):
+                    formatBook() { return TR.parseFormatMap(draft.formatMap); },
+                    textfieldValue(id) {
+                        const el = $(id);
+                        if (!el) return null;
+                        const inner = el.shadowRoot && el.shadowRoot.querySelector('input, textarea');
+                        return inner ? inner.value : el.value;
+                    },
                     version: TR.RENDERER_VERSION,
                 };
             }

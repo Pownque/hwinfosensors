@@ -18,6 +18,8 @@ import {
   renderTile, renderOffline, valueTextOf, decodeDataUri,
   COLOR_SCHEMES, classifySensor, parseCpuVendor, parseGpuVendors,
   schemePatch, applyScheme, normalizeSettings,
+  FORMAT_KEYS, formatDefaultsFor, parseFormatMap, stringifyFormatMap,
+  saveFormatUnder, formatPatchFor,
 } from '../bin/tile-render.mjs';
 
 const S = (over = {}) => Object.assign(defaultSettings(), over);
@@ -453,4 +455,119 @@ test('render throughput: 6 tiles x 200 frames stays fast (pathology guard)', () 
 test('renderer version is exported (cutover debug-log handle)', () => {
   assert.equal(typeof RENDERER_VERSION, 'string');
   assert.ok(RENDERER_VERSION.startsWith('cleanroom'));
+});
+
+// ------------------------------------------------- per-sensor format memory (v1.2.0.2)
+
+test('FORMAT_KEYS covers exactly the format package', () => {
+  assert.deepEqual([...FORMAT_KEYS].sort(), ['decimals', 'divisor', 'graphMax', 'graphMin', 'unit']);
+});
+
+test('formatDefaultsFor: memory labels get the GB package', () => {
+  for (const label of ['Physical Memory Used', 'Memory Used', 'VRAM Used', 'RAM Used', 'Swap Space']) {
+    const d = formatDefaultsFor(label);
+    assert.equal(d.unit, 'GB', label);
+    assert.equal(d.divisor, '1024', label);
+    assert.equal(d.decimals, '1', label);
+    assert.equal(d.graphMin, '0', label);
+    assert.equal(d.graphMax, '64', label);
+  }
+});
+
+test('formatDefaultsFor: percent/temp/unknown take native unit with 0-100 band', () => {
+  for (const label of ['Total CPU Usage', 'GPU Temperature', 'CPU (Tctl/Tdie)', 'Fan #1', 'Core Voltage', '']) {
+    const d = formatDefaultsFor(label);
+    assert.equal(d.unit, '', label);
+    assert.equal(d.divisor, '1', label);
+    assert.equal(d.decimals, '0', label);
+    assert.equal(d.graphMin, '0', label);
+    assert.equal(d.graphMax, '100', label);
+  }
+});
+
+test('parseFormatMap: empty/malformed/non-object => {} (never bricks the inspector)', () => {
+  assert.deepEqual(parseFormatMap(''), {});
+  assert.deepEqual(parseFormatMap(undefined), {});
+  assert.deepEqual(parseFormatMap(null), {});
+  assert.deepEqual(parseFormatMap('{oops'), {});
+  assert.deepEqual(parseFormatMap('[1,2]'), {});
+  assert.deepEqual(parseFormatMap('"str"'), {});
+  assert.deepEqual(parseFormatMap('{"A":{"unit":"GB"}}'), { A: { unit: 'GB' } });
+});
+
+test('stringifyFormatMap round-trips through parseFormatMap', () => {
+  const map = { 'Physical Memory Used': { decimals: '1', divisor: '1024', unit: 'GB', graphMin: '0', graphMax: '32' } };
+  assert.deepEqual(parseFormatMap(stringifyFormatMap(map)), map);
+  assert.equal(stringifyFormatMap(null), '{}');
+});
+
+test('saveFormatUnder: stores only FORMAT_KEYS, keyed by trimmed label', () => {
+  const s = S({ decimals: '1', divisor: '1024', unit: 'GB', graphMin: '0', graphMax: '32', title: 'MEM', colorScheme: 'custom' });
+  const map = saveFormatUnder({}, '  Physical Memory Used  ', s);
+  assert.deepEqual(map['Physical Memory Used'], { decimals: '1', divisor: '1024', unit: 'GB', graphMin: '0', graphMax: '32' });
+  assert.equal('title' in map['Physical Memory Used'], false);
+  assert.equal('colorScheme' in map['Physical Memory Used'], false);
+  assert.deepEqual(saveFormatUnder({ A: { unit: 'GB' } }, '   ', s), { A: { unit: 'GB' } });  // blank label => unchanged
+});
+
+test('formatPatchFor: saved entry wins; missing entry => category defaults; string input parses', () => {
+  const book = { 'Physical Memory Used': { decimals: '2', divisor: '1000', unit: 'GBi', graphMin: '5', graphMax: '40' } };
+  assert.deepEqual(formatPatchFor(book, 'Physical Memory Used'),
+    { decimals: '2', divisor: '1000', unit: 'GBi', graphMin: '5', graphMax: '40' });
+  assert.deepEqual(formatPatchFor(book, 'Total CPU Usage'),
+    { unit: '', divisor: '1', decimals: '0', graphMin: '0', graphMax: '100' });
+  // The persisted shape is a JSON string — formatPatchFor accepts it directly
+  assert.equal(formatPatchFor(stringifyFormatMap(book), 'Physical Memory Used').unit, 'GBi');
+  // Missing entry keys fall back to '' rather than undefined
+  const partial = formatPatchFor({ X: { unit: '%' } }, 'X');
+  assert.deepEqual(partial, { decimals: '', divisor: '', unit: '%', graphMin: '', graphMax: '' });
+});
+
+test('switch round-trip: MEM GB package survives a detour through a % sensor', () => {
+  // Legacy tile: GB trio, no format book yet (the owner's MEM tile shape)
+  let draft = S({
+    sensor: 'Physical Memory Used', title: 'MEM',
+    decimals: '1', divisor: '1024', unit: 'GB', graphMin: '0', graphMax: '32',
+    formatMap: '',
+  });
+  // --- switch to Total CPU Usage (inspector applyKnobChange('sensor') logic) ---
+  draft.formatMap = stringifyFormatMap(saveFormatUnder(parseFormatMap(draft.formatMap), 'Physical Memory Used', draft));
+  Object.assign(draft, formatPatchFor(parseFormatMap(draft.formatMap), 'Total CPU Usage'));
+  assert.equal(draft.unit, ''); assert.equal(draft.divisor, '1');
+  assert.equal(draft.decimals, '0'); assert.equal(draft.graphMax, '100');
+  // ...and the live sample formats sanely (the old bug: "0.0GB")
+  const f = formatValue(draft, '19.7 %', '19.7');
+  assert.equal(f.display, '19%');
+  // --- switch back: the saved GB package returns ---
+  draft.formatMap = stringifyFormatMap(saveFormatUnder(parseFormatMap(draft.formatMap), 'Total CPU Usage', draft));
+  Object.assign(draft, formatPatchFor(parseFormatMap(draft.formatMap), 'Physical Memory Used'));
+  assert.equal(draft.unit, 'GB'); assert.equal(draft.divisor, '1024');
+  assert.equal(draft.decimals, '1'); assert.equal(draft.graphMax, '32');
+  const g = formatValue(draft, '29,825 MB', '29825');
+  assert.equal(g.display, '29.1GB');
+  // The book keeps both sensors' setups
+  const book = parseFormatMap(draft.formatMap);
+  assert.equal(book['Physical Memory Used'].unit, 'GB');
+  assert.equal(book['Total CPU Usage'].divisor, '1');
+});
+
+test('manual format edit saves under the CURRENT sensor (tuning sticks per sensor)', () => {
+  let draft = S({ sensor: 'Total CPU Usage', decimals: '0', divisor: '1', unit: '', graphMin: '0', graphMax: '100' });
+  // User hand-sets a scaled unit while on the CPU sensor:
+  draft.unit = 'GiB'; draft.divisor = '1024';
+  draft.formatMap = stringifyFormatMap(saveFormatUnder(parseFormatMap(draft.formatMap), draft.sensor, draft));
+  assert.equal(parseFormatMap(draft.formatMap)['Total CPU Usage'].unit, 'GiB');
+  // Revisiting the sensor loads the tuning back:
+  const patch = formatPatchFor(parseFormatMap(draft.formatMap), 'Total CPU Usage');
+  assert.equal(patch.unit, 'GiB'); assert.equal(patch.divisor, '1024');
+});
+
+test('normalizeSettings: formatMap passes through as string; legacy => ""', () => {
+  const legacy = normalizeSettings({ sensor: 'X', title: 'MEM' });
+  assert.equal(legacy.formatMap, '');
+  assert.equal(legacy.colorScheme, 'custom');   // legacy color rule intact
+  const withBook = normalizeSettings({ sensor: 'X', formatMap: '{"A":{"unit":"GB"}}' });
+  assert.equal(withBook.formatMap, '{"A":{"unit":"GB"}}');
+  assert.deepEqual(parseFormatMap(withBook.formatMap), { A: { unit: 'GB' } });
+  assert.equal(defaultSettings().formatMap, '');
 });
