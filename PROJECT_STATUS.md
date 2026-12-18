@@ -1,15 +1,24 @@
 # PROJECT_STATUS — HWiNFO Sensor Tiles (Stream Deck)
 
-**Snapshot (2026-12-18): v1.4.0.0** — per-sensor title memory + family preset titles;
-decimals knob zero-padded and capped at 3; owner MEM tile's custom valueY 81 restored.
+**Snapshot (2026-12-18): v1.4.0.1** — the native Stream Deck Title field removed from
+every tile's gear (`UserTitleEnabled: false` + State `ShowTitle: false` — fully
+plugin-owned face; the field never controlled our baked titles).
 `RENDERER_VERSION = cleanroom-1.4.0`; 75/75 tests.
-**Deploy status: DEPLOYED + VERIFIED 2026-12-18 19:54Z** — kill-window deploy:
-backup `backup-installed-hwinfosensors-v1.3.0.0-pre-v1400-20261218` → kill (count 0) →
-copy 5 files → profile surgery restoring the MEM tile's valueY to 81 (the Raised preset
-had overwritten his flat-desk tuning during Run 2 testing) → restart. Post-restart:
-renderer cleanroom-1.4.0 line (single, no crash loop), 6/6 tiles, imgSkips=0, zero errors,
-source↔installed parity 5/5, profile manifest: MEM 35/81 + the other five tiles unchanged.
-Owner Run 3 (tools README) pending → push GO.
+**Deploy status: DEPLOYED + VERIFIED 2026-12-18 20:09Z** — manifest-only kill-window deploy:
+backup `backup-installed-hwinfosensors-v1.4.0.0-pre-v14001-20261218` → kill (count 0) →
+copy manifest.json + package.json → restart. Post-restart: single cleanroom-1.4.0 load
+line, 6/6 tiles, imgSkips=0, zero errors, installed manifest verified 1.4.0.1 + both flags.
+Owner Run 3 (tools README, incl. item 0: the native field is gone from the gear) pending → push GO.
+
+**v1.4.0.1 (2026-12-18 ~20:10 ET):** owner reported two Title fields in the gear — the
+extra one is the Stream Deck app's NATIVE action title field (the app adds it to every
+plugin action's property inspector unless the manifest sets `UserTitleEnabled: false`).
+It never controlled our tiles (we bake titles into the image; plugin.js never calls
+setTitle). Fix per the SDK's fully-plugin-owned-face guidance: action-level
+`UserTitleEnabled: false` (field gone from every tile's gear) + State-level `ShowTitle:
+false` (a saved native title can never draw over the image). Owner's six tiles: profile
+States carry ShowTitle:true but no saved Title → nothing was ever drawn; no profile surgery
+needed. Manifest-only change (2 files).
 
 **v1.4.0.0 (2026-12-18 ~15:30 ET):** from the owner's Run 2 (items 1/5/6 PASSED; 2/3/4
 drove this release). (1) **Titles follow the sensor** — new `titleMap` settings key, the
@@ -26,7 +35,8 @@ range and the renderer clamp. (3) **MEM position restored** — the owner's cust
 via profile surgery in the deploy window (presets fill both knobs by design — manual
 slider edits still read back as Custom). 75/75 tests (6 new); verified headless (WS
 harness + browser drive: title follow/bank/detour, typed-title wire frame, decimals
-padding + cap, position-preset regression) and deployed on the physical deck.
+padding + cap, position-preset regression) and deployed on the physical deck
+(19:54Z 5-file kill-window; backup …-v1.3.0.0-pre-v1400-20261218; parity 5/5; MEM 35/81 held).
 
 **Previous snapshot — v1.3.0.0 (2026-12-18):** text position presets + centered defaults;
 owner Run 2 items 1/5/6 PASSED; 69/69 tests; deployed 19:21Z.
@@ -156,6 +166,7 @@ intentional renderer changes.
 - The app rewrites profile manifests and normalizes numeric settings values to JSON numbers; never assume a settings value is still a string after a restart.
 - sdpi-components datasource protocol: the plugin's reply must carry the SAME `event` name the request asked for (`populateSensorList`), with `items: [{value, label}]`; `sdpi-select` is a shadow-DOM component — set its `value` property, it has no `.options`.
 - Programmatic `.value` sets on sdpi components can fire change events — guard inspector handlers with an `applying` flag or the draft gets wiped to empty strings on init.
+- The Stream Deck app adds its OWN native "Title" field to every plugin action's property inspector unless the manifest action sets `UserTitleEnabled: false` (defaults true; the field carries text-options chrome and never touches plugin-baked titles). For a fully plugin-owned face also set `ShowTitle: false` in the manifest State — hiding the field alone leaves any SAVED native title rendering over the key image.
 
 ## Where truth lives
 
