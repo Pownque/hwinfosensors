@@ -1,14 +1,35 @@
 # PROJECT_STATUS — HWiNFO Sensor Tiles (Stream Deck)
 
-**Snapshot (2026-12-18): v1.3.0.0** — text position presets + centered defaults; owner test
-run 1 PASSED (v1.2.0.2); `RENDERER_VERSION = cleanroom-1.3.0`; 69/69 tests.
-**Deploy status: DEPLOYED + VERIFIED 2026-12-18 19:21Z** — kill-window deploy on owner GO:
-backup `backup-installed-hwinfosensors-v1.2.0.2-pre-v1300-20261218` → kill (count 0) →
-copy 5 files → restart. Post-restart: renderer cleanroom-1.3.0 line, 6/6 willAppear live,
-imgSkips=0, zero errors, source↔installed parity 5/5, profile manifest audit — tile
-positions byte-intact (5×35/91 + MEM 35/81), formatMap absent (lazy build armed), color
-schemes unchanged (3 auto / 3 legacy). Owner Run 2 (6-item suite, tools README) pending
-→ push GO.
+**Snapshot (2026-12-18): v1.4.0.0** — per-sensor title memory + family preset titles;
+decimals knob zero-padded and capped at 3; owner MEM tile's custom valueY 81 restored.
+`RENDERER_VERSION = cleanroom-1.4.0`; 75/75 tests.
+**Deploy status: DEPLOYED + VERIFIED 2026-12-18 19:54Z** — kill-window deploy:
+backup `backup-installed-hwinfosensors-v1.3.0.0-pre-v1400-20261218` → kill (count 0) →
+copy 5 files → profile surgery restoring the MEM tile's valueY to 81 (the Raised preset
+had overwritten his flat-desk tuning during Run 2 testing) → restart. Post-restart:
+renderer cleanroom-1.4.0 line (single, no crash loop), 6/6 tiles, imgSkips=0, zero errors,
+source↔installed parity 5/5, profile manifest: MEM 35/81 + the other five tiles unchanged.
+Owner Run 3 (tools README) pending → push GO.
+
+**v1.4.0.0 (2026-12-18 ~15:30 ET):** from the owner's Run 2 (items 1/5/6 PASSED; 2/3/4
+drove this release). (1) **Titles follow the sensor** — new `titleMap` settings key, the
+same lazy per-sensor book pattern as `formatMap`: switching a sensor banks the current
+title under the old sensor and loads the new sensor's title; first visit shows the family
+preset title (Temp / MEM / VRAM / RPM / V / W / Clock / GPU / CPU from the sensor family,
+else the label's first word). Hand-typed titles bank under the current sensor and are
+never lost by a switch; the Title field's grey default now tracks the sensor. (2) **Decimals
+knob fixed + capped** — HWiNFO raws carry ≤1 decimal, so notches past the raw fraction
+looked dead; the fraction now zero-pads to the knob width ("51.4" at 3 → "51.400",
+divisor path still rounds via toFixed) and the knob caps at 0–3 in both the inspector
+range and the renderer clamp. (3) **MEM position restored** — the owner's custom valueY 81
+(flat-desk viewing-angle tuning) was overwritten by applying the Raised preset; restored
+via profile surgery in the deploy window (presets fill both knobs by design — manual
+slider edits still read back as Custom). 75/75 tests (6 new); verified headless (WS
+harness + browser drive: title follow/bank/detour, typed-title wire frame, decimals
+padding + cap, position-preset regression) and deployed on the physical deck.
+
+**Previous snapshot — v1.3.0.0 (2026-12-18):** text position presets + centered defaults;
+owner Run 2 items 1/5/6 PASSED; 69/69 tests; deployed 19:21Z.
 
 **v1.3.0.0 (2026-12-18 ~14:00 ET):** text position presets (owner ask): most decks sit on
 the angled stand (centered text reads best); a flat-on-desk deck is viewed at a shallow
@@ -98,7 +119,7 @@ code adds no timers (one-shot cached registry reads).
 ## Run / verify
 
 ```
-node --test tests/tile-render.test.mjs tests/inspector-renderer.test.mjs   # 54 tests, ~60 ms
+node --test tests/tile-render.test.mjs tests/inspector-renderer.test.mjs   # 75 tests, ~80 ms
 node scripts/make-inspector-renderer.mjs                                   # regen ui/tile-render-classic.js after renderer changes
 node --check bin/plugin.js                                                 # syntax gate (runtime needs the SDK)
 ```
@@ -111,14 +132,13 @@ intentional renderer changes.
 
 1. **Physical deck confirmation** — PASSED 2026-12-18 ("looks good … for now";
    refinement possible later, resolution doesn't justify fine-tuning).
-2. **Gear-click confirmation** — the first real gear session FOUND TWO BUGS
-   (see above; fixed in v1.1.0.1). Owner re-test PENDING as one morning
-   bundle: full gear loop (switch sensor → tile follows; switch back;
-   Revert changes) + color-scheme checks (Auto follows the sensor's vendor;
-   pinning; manual color → Custom).
-3. **GO for public push** — HELD by the owner 2026-12-18: fix the errors
-   found in gear testing and re-test before publishing. This repo is staged
-   locally only; no remote exists, nothing has been pushed.
+2. **Gear-click confirmation** — Run 2 (2026-12-18): items 1/5/6 PASSED
+   (sensor-following units + vendor colors; clean deck glance; position
+   presets); items 2/3/4 drove v1.4.0.0 (title memory, decimals knob, MEM
+   position restore). Owner Run 3 PENDING (tools README checklist).
+3. **GO for public push** — HELD by the owner 2026-12-18: re-test before
+   publishing. This repo is staged locally only; no remote exists, nothing
+   has been pushed.
 
 ## Continuation conventions
 

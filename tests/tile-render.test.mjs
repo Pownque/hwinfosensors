@@ -20,6 +20,7 @@ import {
   schemePatch, applyScheme, normalizeSettings,
   FORMAT_KEYS, formatDefaultsFor, parseFormatMap, stringifyFormatMap,
   saveFormatUnder, formatPatchFor,
+  presetTitleFor, parseTitleMap, stringifyTitleMap, saveTitleUnder, titlePatchFor,
   POSITION_PRESETS, positionPresetFor, applyPositionPreset,
 } from '../bin/tile-render.mjs';
 
@@ -145,6 +146,22 @@ test('formatValue: no-divisor path truncates the raw fraction', () => {
   const f = formatValue(S({ decimals: '1' }), '44.46 %', '44.46');
   assert.equal(f.display, '44.4%');
   assert.equal(f.graphValue, 44.46);
+});
+
+// v1.4.0.0 (owner Run 2 item 3): the Decimals knob must mean what it says —
+// HWiNFO raws often carry a single decimal, so notches past the raw fraction
+// padded with zeros instead of looking dead. Knob capped at 3.
+test('formatValue: fraction pads to the knob width (Run 2 item 3)', () => {
+  assert.equal(formatValue(S({ decimals: '3' }), '51.4 °C', '51.4').display, '51.400°C');
+  assert.equal(formatValue(S({ decimals: '2' }), '51.4 °C', '51.4').display, '51.40°C');
+  assert.equal(formatValue(S({ decimals: '2' }), '29555 MB', '29555').display, '29555.00MB');
+  // Raw with MORE decimals than the knob still truncates
+  assert.equal(formatValue(S({ decimals: '1' }), '51.43 °C', '51.43').display, '51.4°C');
+});
+
+test('formatValue: decimals clamped to 0..3 (knob cap)', () => {
+  assert.equal(formatValue(S({ decimals: '6' }), '51.4 °C', '51.4').display, '51.400°C');
+  assert.equal(formatValue(S({ decimals: '-2' }), '51.4 °C', '51.4').display, '51°C');
 });
 
 test('formatValue: integers stay clean with default decimals', () => {
@@ -564,6 +581,67 @@ test('formatPatchFor: saved entry wins; missing entry => category defaults; stri
   // Missing entry keys fall back to '' rather than undefined
   const partial = formatPatchFor({ X: { unit: '%' } }, 'X');
   assert.deepEqual(partial, { decimals: '', divisor: '', unit: '%', graphMin: '', graphMax: '' });
+});
+
+// v1.4.0.0 (owner Run 2 item 2): the title follows the sensor like the
+// format package — per-sensor title book + family presets on first visit.
+test('presetTitleFor: family presets match the owner\'s tile naming', () => {
+  assert.equal(presetTitleFor('GPU Temperature'), 'Temp');
+  assert.equal(presetTitleFor('CPU (Tctl/Tdie)'), 'Temp');
+  assert.equal(presetTitleFor('Physical Memory Used'), 'MEM');
+  assert.equal(presetTitleFor('GPU Memory Usage'), 'VRAM');
+  assert.equal(presetTitleFor('Total CPU Usage'), 'CPU');
+  assert.equal(presetTitleFor('GPU D3D Usage'), 'GPU');
+  assert.equal(presetTitleFor('Pump Fan Speed'), 'RPM');
+  assert.equal(presetTitleFor('+12V Voltage'), 'V');
+  assert.equal(presetTitleFor('CPU Package Power'), 'W');
+  assert.equal(presetTitleFor('Core Clock'), 'Clock');
+  assert.equal(presetTitleFor('Data Read Rate'), 'Data');   // fallback: first word
+  assert.equal(presetTitleFor(''), '');
+  assert.equal(presetTitleFor(null), '');
+});
+
+test('title book: round-trips, corruption-tolerant, banks trimmed values', () => {
+  const map = { 'Physical Memory Used': 'MEM' };
+  assert.deepEqual(parseTitleMap(stringifyTitleMap(map)), map);
+  assert.equal(stringifyTitleMap(null), '{}');
+  assert.deepEqual(parseTitleMap('{corrupt'), {});
+  assert.deepEqual(parseTitleMap('[1,2]'), {});
+  assert.deepEqual(parseTitleMap(''), {});
+  const saved = saveTitleUnder({}, '  GPU Temperature  ', '  Temp!  ');
+  assert.equal(saved['GPU Temperature'], 'Temp!');
+  assert.deepEqual(saveTitleUnder({}, 'X', '   '), {});        // blank title => nothing banked
+  assert.deepEqual(saveTitleUnder({}, '  ', 'T'), {});          // blank label => nothing banked
+});
+
+test('titlePatchFor: banked title wins; first visit => family preset; no sensor => null', () => {
+  const book = { 'GPU Temperature': 'Temp!' };
+  assert.deepEqual(titlePatchFor(book, 'GPU Temperature'), { title: 'Temp!' });
+  assert.deepEqual(titlePatchFor(book, 'Total CPU Usage'), { title: 'CPU' });
+  assert.equal(titlePatchFor(book, ''), null);
+  // The persisted shape is a JSON string — accepted directly
+  assert.deepEqual(titlePatchFor(stringifyTitleMap(book), 'GPU Temperature'), { title: 'Temp!' });
+});
+
+test('title round-trip: hand title survives a sensor detour (Run 2 item 2)', () => {
+  // Legacy tile: hand-titled "MEM", no title book yet (the owner's shape)
+  let draft = S({ sensor: 'Physical Memory Used', title: 'MEM', titleMap: '' });
+  // --- switch to GPU Temperature. Inspector order matters: the change
+  //     handler reads the controls into draft FIRST (draft.sensor is already
+  //     the NEW sensor), then applyKnobChange('sensor') banks under the OLD
+  //     sensor (lastSensorDraft) and loads the new one's entry. ---
+  draft.sensor = 'GPU Temperature';
+  draft.titleMap = stringifyTitleMap(saveTitleUnder(parseTitleMap(draft.titleMap), 'Physical Memory Used', draft.title));
+  Object.assign(draft, titlePatchFor(parseTitleMap(draft.titleMap), draft.sensor));
+  assert.equal(draft.title, 'Temp');                       // first visit => family preset
+  // --- hand edit under the new sensor banks there ---
+  draft.title = 'GPU T';
+  draft.titleMap = stringifyTitleMap(saveTitleUnder(parseTitleMap(draft.titleMap), draft.sensor, draft.title));
+  // --- switch back to Physical Memory Used ---
+  draft.sensor = 'Physical Memory Used';
+  draft.titleMap = stringifyTitleMap(saveTitleUnder(parseTitleMap(draft.titleMap), 'GPU Temperature', draft.title));
+  Object.assign(draft, titlePatchFor(parseTitleMap(draft.titleMap), draft.sensor));
+  assert.equal(draft.title, 'MEM');                        // hand title restored, never lost
 });
 
 test('switch round-trip: MEM GB package survives a detour through a % sensor', () => {

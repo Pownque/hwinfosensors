@@ -59,7 +59,7 @@
             icon re-reads it. Requires HWiNFO64 with Shared Memory Support (VSB) enabled.</div>
         <div class="divider"></div>
         <sdpi-item label="Decimals">
-            <sdpi-range id="rDecimals" min="0" max="6" step="1" showlabels></sdpi-range>
+            <sdpi-range id="rDecimals" min="0" max="3" step="1" showlabels></sdpi-range>
         </sdpi-item>
         <sdpi-item label="Divisor">
             <sdpi-textfield id="tDivisor" placeholder="1"></sdpi-textfield>
@@ -87,6 +87,9 @@
         <div class="divider"></div>
         <sdpi-item label="Title">
             <sdpi-textfield id="tTitle" placeholder="MEM"></sdpi-textfield>
+            <div class="hint">Title follows the sensor: switching sensors loads this tile's saved
+                title for that sensor — first visit uses the family preset (Temp / MEM / VRAM / CPU /
+                GPU). Hand edits are remembered per sensor, never lost.</div>
         </sdpi-item>
         <sdpi-item label="Title Size">
             <sdpi-range id="rTitleSize" min="14" max="60" step="1" showlabels></sdpi-range>
@@ -499,14 +502,29 @@
                     if (oldSensor && oldSensor !== newSensor) {
                         draft.formatMap = TR.stringifyFormatMap(
                             TR.saveFormatUnder(TR.parseFormatMap(draft.formatMap), oldSensor, draft));
+                        // v1.4.0.0 (owner Run 2 item 2): same for the title — bank
+                        // the current title under the sensor we're leaving, so
+                        // hand-titles (owner's "MEM") survive every switch.
+                        draft.titleMap = TR.stringifyTitleMap(
+                            TR.saveTitleUnder(TR.parseTitleMap(draft.titleMap), oldSensor, draft.title));
                     }
                     if (newSensor) {
                         Object.assign(draft, TR.formatPatchFor(TR.parseFormatMap(draft.formatMap), newSensor));
+                        // v1.4.0.0: the title follows too — this sensor's banked
+                        // title, or its family preset on first visit.
+                        Object.assign(draft, TR.titlePatchFor(TR.parseTitleMap(draft.titleMap), newSensor));
                         formatApplied = true;
                     }
                     lastSensorDraft = newSensor;
                     // Auto scheme follows the newly picked sensor (v1.2.0.0)
                     schemeApplied = draft.colorScheme === 'auto' && autoApplySchemeForCurrentSensor();
+                } else if (key === 'title') {
+                    // v1.4.0.0: a hand-edited title banks under the CURRENT
+                    // sensor (same memory rule as the format knobs).
+                    if (draft.sensor) {
+                        draft.titleMap = TR.stringifyTitleMap(
+                            TR.saveTitleUnder(TR.parseTitleMap(draft.titleMap), draft.sensor, draft.title));
+                    }
                 } else if (FORMAT_KEY_SET.has(key)) {
                     // Hand-tuned format = this sensor's setup on this tile:
                     // remember it per sensor so switching away and back restores it.
@@ -675,6 +693,8 @@
                     previewSrc() { const i = $('prevImg'); return i ? i.src : ''; },
                     // Format-memory introspection (v1.2.0.2):
                     formatBook() { return TR.parseFormatMap(draft.formatMap); },
+                    titleBook() { return TR.parseTitleMap(draft.titleMap); },
+                    presetTitle(label) { return TR.presetTitleFor(label); },
                     // Position-preset hooks (v1.3.0.0; same path the select runs):
                     setPositionPreset(v) {
                         const patch = TR.applyPositionPreset(norm(v));

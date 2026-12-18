@@ -31,7 +31,7 @@
 // No SDK / no child_process here: pure functions, unit-testable in isolation
 // (tests/tile-render.test.mjs — run `node --test tests/` from the plugin dir).
 
-export const RENDERER_VERSION = 'cleanroom-1.3.0';
+export const RENDERER_VERSION = 'cleanroom-1.4.0';
 export const TILE = 144;
 export const GRAPH_SAMPLES = 73; // ~2.4 min of history at the 2 s poll cadence
 
@@ -99,6 +99,11 @@ export function defaultSettings() {
     // settings carry '' — the book builds lazily on the first switch, so
     // hand-tuned formats (owner's MEM tile: ÷1024 GB) are never lost.
     formatMap: '',
+    // per-sensor TITLE book (v1.4.0.0, owner Run 2 item 2): JSON string
+    // mapping sensor label -> title. Same lazy pattern as formatMap — ''
+    // until the first switch builds the book, so hand-titles (owner's
+    // "MEM") are never lost. First visit uses the family preset.
+    titleMap: '',
   };
 }
 
@@ -320,6 +325,76 @@ export function formatPatchFor(map, sensorLabel) {
   return formatDefaultsFor(label);
 }
 
+// ------------------------------------------------- per-sensor title memory (v1.4.0.0)
+// Owner Run 2 item 2 (2026-12-18): the tile title should follow the sensor
+// the way the format package does. Same book pattern as formatMap: per-sensor
+// titles under settings key `titleMap` (JSON string); hand edits bank under
+// the CURRENT sensor; switching banks the old title and loads the new
+// sensor's entry — or the family preset below on first visit.
+
+// Family preset titles, derived from the owner's six tiles (Run 2):
+// temperature -> "Temp", memory -> "MEM", GPU memory -> "VRAM",
+// CPU usage -> "CPU", GPU usage -> "GPU". Fan/voltage/power/clock join the
+// set; anything unrecognized falls back to the label's first word.
+export function presetTitleFor(sensorLabel) {
+  const raw = String(sensorLabel ?? '').trim();
+  if (!raw) return '';
+  const l = raw.toLowerCase();
+  if (/temperature|tctl|tdie|thermal|\btemp\b/.test(l)) return 'Temp';
+  if (/memory|vram|\bram\b/.test(l)) return /gpu|vram|dedicated/.test(l) ? 'VRAM' : 'MEM';
+  if (/\bfan\b|\brpm\b/.test(l)) return 'RPM';
+  if (/voltage|\bvolt/.test(l)) return 'V';
+  if (/power|watt/.test(l)) return 'W';
+  if (/clock|frequency|\bmhz\b|\bghz\b/.test(l)) return 'Clock';
+  if (/usage|load|d3d|utili[sz]/.test(l)) {
+    if (/gpu|d3d|3d/.test(l)) return 'GPU';
+    if (/cpu/.test(l)) return 'CPU';
+  }
+  return raw.split(/\s+/)[0];
+}
+
+// Safe JSON parse for the title book — same corruption tolerance as
+// parseFormatMap: '' / malformed / non-object => empty book, never a brick.
+export function parseTitleMap(json) {
+  if (!json) return {};
+  try {
+    const v = JSON.parse(json);
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+export function stringifyTitleMap(map) {
+  try {
+    return JSON.stringify(map && typeof map === 'object' ? map : {});
+  } catch (e) {
+    return '';
+  }
+}
+
+// Bank the current title under a sensor label. Pure: returns a new map.
+// Empty label or empty title => unchanged copy (nothing to bank).
+export function saveTitleUnder(map, sensorLabel, title) {
+  const out = Object.assign({}, map && typeof map === 'object' ? map : {});
+  const label = String(sensorLabel ?? '').trim();
+  const t = String(title ?? '').trim();
+  if (!label || !t) return out;
+  out[label] = t;
+  return out;
+}
+
+// The title patch for a sensor: its banked title if the book has one,
+// otherwise the family preset. Accepts object OR persisted JSON string.
+// Null when there's no sensor to key on.
+export function titlePatchFor(map, sensorLabel) {
+  const book = map && typeof map === 'object' ? map : parseTitleMap(map);
+  const label = String(sensorLabel ?? '').trim();
+  if (!label) return null;
+  const saved = typeof book[label] === 'string' ? book[label].trim() : '';
+  return { title: saved || presetTitleFor(label) };
+}
+
 // ------------------------------------------------------------- text layout
 
 // Baseline y for a text block. Numeric settings are direct baseline
@@ -431,16 +506,20 @@ export function unitFromFormatted(formatted) {
 }
 
 // Fractional digits: the no-divisor path TRUNCATES the raw fraction (keeps
-// integer sensor reads clean); the divisor path ROUNDS via toFixed (owner
-// preference for scaled units, 2026-12-18 — 28.97 GB reads "29.0", not "28.9").
+// integer sensor reads clean), then PADS to the requested width so the
+// Decimals knob always means what it says (v1.4.0.0, owner Run 2 item 3:
+// HWiNFO raws often carry a single decimal — notches past it looked dead
+// because the raw fraction ran out; "51.4" at 3 decimals reads "51.400").
+// The divisor path ROUNDS via toFixed (owner preference for scaled units,
+// 2026-12-18 — 28.97 GB reads "29.0", not "28.9").
 function truncateFraction(raw, decimals) {
   const s = String(raw ?? '').trim();
   const m = /^([-+]?[\d,]*)(?:[.,](\d+))?$/.exec(s);
   if (!m) return s; // non-numeric raw passes through untouched
   const int = m[1].replace(/,/g, '');
   const frac = m[2] || '';
-  if (!frac) return int;
-  return decimals <= 0 ? int : `${int}.${frac.slice(0, decimals)}`;
+  if (decimals <= 0) return int;
+  return `${int}.${frac.padEnd(decimals, '0').slice(0, decimals)}`;
 }
 
 // One formatting pass for every sensor type. Returns:
@@ -449,9 +528,10 @@ function truncateFraction(raw, decimals) {
 //              applies, so graphMin/graphMax stay intuitive per sensor type.
 // Rules: boolean sensors pass through as-is and graph 0/100; non-numeric raw
 // passes through as-is with NO unit appended (never a guessed unit on "N/A");
-// divisor !== 1 rounds via toFixed; otherwise the raw fraction truncates.
+// divisor !== 1 rounds via toFixed; otherwise the raw fraction truncates,
+// padded to the knob width (v1.4.0.0).
 export function formatValue(settings, formatted, raw) {
-  const decimals = clampInt(settings.decimals, 0, 0, 6);
+  const decimals = clampInt(settings.decimals, 0, 0, 3); // knob capped at 3 (owner Run 2: no use case past thousandths)
   const divisor = toFloat(settings.divisor, 1);
   const unit = String(settings.unit ?? '').trim() || unitFromFormatted(formatted);
   const rawStr = String(raw ?? '').trim();
