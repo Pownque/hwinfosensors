@@ -99,7 +99,7 @@ in `bin/tile-render.mjs` is the single source of truth:
 | `bin/tile-render.mjs` | The renderer (`RENDERER_VERSION = cleanroom-1.0.0`): pure functions from settings + sensor record to an SVG data URI. No imports, no state, ~7 µs/tile |
 | `ui/inspector.html` | Property inspector: sdpi-components UI, live preview, on-demand sensor inventory |
 | `ui/tile-render-classic.js` | **Generated** from the renderer by `scripts/make-inspector-renderer.mjs` (ESM → classic script for the inspector webview). Never hand-edit; a test fails on staleness/drift |
-| `tests/` | 42 tests: unit coverage of formatting/graph/state logic, golden SVG snapshots (self-seeding), cross-realm parity + staleness gates for the inspector build |
+| `tests/` | 45 tests: unit coverage of formatting/graph/state logic, golden SVG snapshots (self-seeding), cross-realm parity + staleness gates for the inspector build |
 
 The inspector's sensor dropdown speaks the sdpi-components datasource protocol:
 the plugin answers `sendToPlugin {event: 'populateSensorList'}` with
