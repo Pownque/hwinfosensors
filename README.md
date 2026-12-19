@@ -13,9 +13,10 @@ with a live preview rendered by the production renderer as you tweak.
 Built on the official [@elgato/streamdeck](https://www.npmjs.com/package/@elgato/streamdeck)
 SDK v3. **No network access, ever** — all data is read locally from the registry.
 
-> **Status: ALPHA** (first public push 2026-12-19). Sideloaded install only — no
-> marketplace listing. Running daily on the owner's MK.2; a version bump follows
-> the next test round. Expect rough edges in docs and behavior.
+> **Status: ALPHA** (first public push 2026-12-19; **v1.5.0.0** after the owner's
+> test campaign — Run 3/3b retests plus an isolated A/B against the marketplace
+> plugin, see Cost). Sideloaded install only — no marketplace listing. Running
+> daily on the owner's MK.2. Expect rough edges in docs and behavior.
 
 ## Features
 
@@ -32,7 +33,8 @@ SDK v3. **No network access, ever** — all data is read locally from the regist
   gated on tile visibility, per-tile image dedupe (a static tile costs zero app
   traffic), 60 s hidden heartbeat, sensor inventory built on demand (no resident
   listener). Measured: ~0.34% of one core / ~0.02% of total CPU with six tiles
-  visible (see Cost).
+  visible — vs 0.60% for the marketplace plugin in an isolated same-day A/B
+  (see Cost).
 - **Per-sensor memory** — each tile remembers its display format (divisor/unit/
   decimals/graph range) AND its title per sensor; switching sensors banks the
   current settings and loads that sensor's own. New sensors get family-aware
@@ -115,7 +117,7 @@ per-sensor JSON books (format and title memory — built lazily, corruption-tole
 | Piece | Role |
 |---|---|
 | `bin/plugin.js` | SDK action: 2 s VSB poll gated on tile visibility, HWiNFO64 process probe driving the OFFLINE state machine, per-tile image dedupe, bounded SDK awaits, file-based debug log |
-| `bin/tile-render.mjs` | The renderer (`RENDERER_VERSION = cleanroom-1.4.1`): pure functions from settings + sensor record to an SVG data URI. No imports, no state, ~7 µs/tile |
+| `bin/tile-render.mjs` | The renderer (`RENDERER_VERSION = cleanroom-1.4.3`): pure functions from settings + sensor record to an SVG data URI. No imports, no state, ~7 µs/tile |
 | `ui/inspector.html` | Property inspector: sdpi-components UI, live preview, on-demand sensor inventory |
 | `ui/tile-render-classic.js` | **Generated** from the renderer by `scripts/make-inspector-renderer.mjs` (ESM → classic script for the inspector webview). Never hand-edit; a test fails on staleness/drift |
 | `tests/` | 78 tests: unit coverage of formatting/graph/color-scheme/memory logic, golden SVG snapshots (self-seeding), cross-realm parity + staleness gates for the inspector build |
@@ -144,6 +146,7 @@ six tiles visible at the 2 s cadence:
 
 | State | One core | All 16 threads | Measured |
 |---|---|---|---|
+| v1.4.0.5, isolated A/B run (store plugin absent) | 0.339% median (0.26–0.50) | 0.021% | 2026-12-19 |
 | v1.4.0.1, HWiNFO64 running (steady state, ~11 h uptime) | ~0.34% | ~0.021% | 2026-12-19 |
 | v1.1.0.0, HWiNFO64 running (baseline) | 0.234% | 0.015% | 2026-12-18 |
 | HWiNFO64 offline (process-probe floor) | ≤0.05% | — | 2026-12-18 |
@@ -154,9 +157,32 @@ core. The 2 s cadence is one constant (`POLL_INTERVAL_MS`); per-cycle work is a
 single shared registry read plus per-tile renders that skip identical images
 (dedupe). Four feature versions (color schemes, per-sensor format + title memory,
 position presets, decimals cap) moved the footprint from 0.234% to ~0.34% of one
-core — still ~0.02% of total CPU. No A/B against marketplace HWiNFO plugins was
-run (not installed on the test machine); the documented wins over them are the
-OFFLINE state and updatability, not a CPU claim.
+core — still ~0.02% of total CPU.
+
+**Isolated A/B against the marketplace plugin (2026-12-19).** The marketplace
+"HWiNFO Reader" (com.5e.hwinfo-reader, by 5e) was reinstalled from the Elgato
+marketplace, and both plugins were measured **in isolation** on the same machine,
+same session, same method (3×60 s `TotalProcessorTime` windows, six tiles each,
+HWiNFO64 running): while the store plugin ran with its six tiles visible, ours
+was moved out of the Plugins tree entirely; in the reverse run, the store's tiles
+stayed hidden (its poller idle). Two other home-brew toggle plugins were measured
+alongside both runs: median 0% (contamination check).
+
+| Plugin (6 tiles, isolated) | One core | All 16 threads | Working set |
+|---|---|---|---|
+| This plugin (v1.4.0.5) | **0.339% median** (0.26–0.50) | 0.021% | 62.4 MB (stable) |
+| Marketplace "HWiNFO Reader" | **0.599% median** (0.55–0.63) | 0.037% | 46.8 MB (grew 43→52 MB over the window) |
+
+~43% less CPU than the marketplace plugin, at the cost of ~16 MB more resident
+memory (theirs grew during the measurement window; ours was flat). The
+architectural reason: the store plugin polls the registry every 1 s — a poller
+that starts on first tile appearance and never stops — plus a per-tile 1 s render
+with no dedupe; ours polls every 2 s, gates on tile visibility, shares one read
+across all tiles, and skips identical images. Honest limitations: the runs were
+sequential, not simultaneous (both tile sets can't be visible at once on a
+15-key deck); one machine, one day; the store's memory growth was not tracked
+beyond the 3-minute window. The OFFLINE state and updatability remain the other
+documented wins.
 
 ## Privacy
 

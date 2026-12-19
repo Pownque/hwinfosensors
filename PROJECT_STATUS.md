@@ -1,19 +1,18 @@
 # PROJECT_STATUS — HWiNFO Sensor Tiles (Stream Deck)
 
-**Snapshot (2026-12-19): v1.4.0.5** — inspector title field fixed (owner Run 3b
-item 3): the grey suggestion is now the CURRENT sensor's family preset (it was a
-hardcoded "MEM" on every tile) + a ↺ reset button restores the sensor's default
-title in one click (banks like a hand edit). v1.4.0.4: long value strings
-auto-fit the tile; v1.4.0.3: size units AND percent get a separating space;
-°C stays glued (degree = pseudo-space). v1.4.0.1 removed
-the native Stream Deck Title field (`UserTitleEnabled: false` + State
-`ShowTitle: false`).
+**Snapshot (2026-12-19): v1.5.0.0** — version bump after the owner's test
+campaign: Run 3/3b retests + the isolated A/B against the marketplace plugin
+(0.339% vs 0.599% one-core median — Cost section + campaign entry below).
+v1.4.0.5: inspector title suggestion + reset button; v1.4.0.4: value auto-fit;
+v1.4.0.3: size-unit + percent spacing.
 `RENDERER_VERSION = cleanroom-1.4.3`; 78/78 tests.
-**Deploy status: DEPLOYED + VERIFIED 2026-12-19 18:28Z** — kill-window (3 files:
-inspector + manifest + package; backup …-v1.4.0.4-pre-v14005-20261219): single
-cleanroom-1.4.3 load line, 6/6, imgSkips=0, zero errors; browser-drive verified
-(5/5 sensor placeholders CPU/Temp/MEM/VRAM/GPU; reset banks/restores/no-ops
-without a sensor; manual-title banking intact). Prior
+**Deploy status: DEPLOYED + VERIFIED 2026-12-19 19:31Z** — version-bump window
+(manifest + package, deployed with the A/B cleanup): single cleanroom-1.4.3 load
+line, 6/6, imgSkips=0, zero errors; deck capture confirms all six tiles restored
+(Temp title on the CPU tile, percent spacing, no OFFLINE/ERROR), pager back to
+one page. Prior
+(v1.4.0.5, 2026-12-19 18:28Z): inspector + manifest + package kill-window;
+browser-drive verified; deck unaffected. Prior
 (v1.4.0.4, 2026-12-19 17:48Z): single cleanroom-1.4.3 load line, 6/6, imgSkips=0,
 zero errors; deck capture confirms the CPU (Tctl/Tdie) tile titled "Temp" (Run 2
 artifact fixed via guarded profile surgery), "74 %"/"85 %"/"16 %" spaced,
@@ -91,6 +90,24 @@ sdpi-textfield's placeholder PROPERTY setter throws internally (hasChanged/.equa
 — the sync uses the attribute + the shadow input (pitfalls #17). Deployed
 18:28Z; inspector + manifest + package only (renderer untouched —
 cleanroom-1.4.3 stays).
+
+**Baseline A/B campaign + version bump (2026-12-19 ~14:35 ET):** the owner's
+holistic comparison — marketplace "HWiNFO Reader" (com.5e.hwinfo-reader, 5e)
+reinstalled from the Elgato marketplace; both plugins measured **in isolation**
+on the same machine/session/method (3×60 s TotalProcessorTime windows, six tiles
+each, HWiNFO64 running). Method: the owner's old setup (six store tiles, saved
+pre-cutover profile manifest with all customizations — titles, alignment, vendor
+graph colors) was imported onto a spare page; ours was quarantined out of the
+Plugins tree for the store run (and the store's tiles stayed hidden for our run —
+its 1 s poller only starts on first tile appearance). Two home-brew toggle
+plugins measured alongside both runs: median 0% (contamination check).
+**Results: ours 0.339% one-core median (0.26–0.50), 62.4 MB stable; store 0.599%
+median (0.55–0.63), 46.8 MB growing 43→52 MB over the window → ~43% less CPU,
++16 MB memory.** Numbers now in the repo README Cost table (the old "no A/B
+possible" caveat is replaced). Cleanup: store plugin removed (reference copy in
+the tools dir), test page restored empty + dropped from the page order, ours
+re-enabled. **Version bumped 1.4.0.5 → 1.5.0.0** (manifest + package, deployed
+in the cleanup window; renderer untouched; 78/78).
 
 **v1.4.0.1 (2026-12-18 ~20:10 ET):** owner reported two Title fields in the gear — the
 extra one is the Stream Deck app's NATIVE action title field (the app adds it to every
