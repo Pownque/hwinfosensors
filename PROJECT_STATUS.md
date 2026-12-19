@@ -10,6 +10,17 @@ copy manifest.json + package.json → restart. Post-restart: single cleanroom-1.
 line, 6/6 tiles, imgSkips=0, zero errors, installed manifest verified 1.4.0.1 + both flags.
 Owner Run 3 (tools README, incl. item 0: the native field is gone from the gear) pending → push GO.
 
+**Push record (2026-12-19 ~01:55 ET):** pushed to https://github.com/Pownque/hwinfosensors
+(public) as **ALPHA** on the owner's GO — "push it in an alpha state now with plans to
+upgrade the version tomorrow after further testing." Next: owner Run 3 retest (tools
+README checklist, 7 items) → version bump → re-push. Performance assessed before
+pushing (owner ask: "make sure the actual gains are accurate"): plugin process
+~0.34% of one core / ~0.021% of total (60 s + 2×30 s TotalProcessorTime windows,
+6 tiles, HWiNFO64 running, steady state ~11 h uptime); StreamDeck app ~0.44% one
+core same window; v1.1.0.0 baseline 0.234% — four feature versions later, still
+≤0.4% of one core. No store-plugin A/B (com.5e.hwinfo-reader not installed on the
+test machine — removed at cutover); repo README states this honestly.
+
 **v1.4.0.1 (2026-12-18 ~20:10 ET):** owner reported two Title fields in the gear — the
 extra one is the Stream Deck app's NATIVE action title field (the app adds it to every
 plugin action's property inspector unless the manifest sets `UserTitleEnabled: false`).
@@ -146,9 +157,9 @@ intentional renderer changes.
    (sensor-following units + vendor colors; clean deck glance; position
    presets); items 2/3/4 drove v1.4.0.0 (title memory, decimals knob, MEM
    position restore). Owner Run 3 PENDING (tools README checklist).
-3. **GO for public push** — HELD by the owner 2026-12-18: re-test before
-   publishing. This repo is staged locally only; no remote exists, nothing
-   has been pushed.
+3. **GO for public push** — GIVEN 2026-12-19 ~01:55 ET (alpha): pushed to
+   https://github.com/Pownque/hwinfosensors as an ALPHA state; version bump
+   planned after the owner's next test round (Run 3), then re-push.
 
 ## Continuation conventions
 

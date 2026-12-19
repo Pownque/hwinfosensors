@@ -13,6 +13,10 @@ with a live preview rendered by the production renderer as you tweak.
 Built on the official [@elgato/streamdeck](https://www.npmjs.com/package/@elgato/streamdeck)
 SDK v3. **No network access, ever** — all data is read locally from the registry.
 
+> **Status: ALPHA** (first public push 2026-12-19). Sideloaded install only — no
+> marketplace listing. Running daily on the owner's MK.2; a version bump follows
+> the next test round. Expect rough edges in docs and behavior.
+
 ## Features
 
 - **Any sensor, any unit** — the inspector's sensor dropdown is populated live from
@@ -27,7 +31,16 @@ SDK v3. **No network access, ever** — all data is read locally from the regist
 - **Lean by design** — one registry read per poll cycle shared by all tiles, poll
   gated on tile visibility, per-tile image dedupe (a static tile costs zero app
   traffic), 60 s hidden heartbeat, sensor inventory built on demand (no resident
-  listener). Measured: ~0.23% of one core with six tiles visible; ≤0.05% offline.
+  listener). Measured: ~0.34% of one core / ~0.02% of total CPU with six tiles
+  visible (see Cost).
+- **Per-sensor memory** — each tile remembers its display format (divisor/unit/
+  decimals/graph range) AND its title per sensor; switching sensors banks the
+  current settings and loads that sensor's own. New sensors get family-aware
+  defaults (memory → GB package; temps → a "Temp" preset title).
+- **Vendor-aware color schemes** — graph palettes auto-match the hardware vendor
+  (Intel/AMD CPU, NVIDIA/AMD GPU, memory), with manual override.
+- **Text position presets** — Centered (angled stand, default) or Raised (deck
+  lying flat on the desk), plus fine-grained position sliders.
 
 ## Requirements
 
@@ -69,13 +82,16 @@ Select a tile and open its property inspector (gear icon). Four tabs:
 - **Sensor** — pick the sensor from the live dropdown. The refresh icon re-reads
   HWiNFO64 on demand. If HWiNFO64 isn't running the list is empty with a hint —
   it never shows a fake or stale list.
-- **Layout** — title and value text, sizes, colors, and vertical positions.
-  `titleY`/`valueY` are numeric baselines in the 144 px tile space.
+- **Layout** — title and value text, sizes, colors, and vertical positions
+  (`titleY`/`valueY` are numeric baselines in the 144 px tile space), plus a
+  Text-position preset (Centered / Raised / Custom). Titles follow the selected
+  sensor family by default and are remembered per sensor once customized.
 - **Style** — font, weight, background, and the OFFLINE appearance
   (color + size).
 - **Graph** — enable/disable the history graph, its colors and range (in display
-  units), plus the formatting trio: `divisor` (divide the raw value), `unit`
-  (override the unit token), `decimals` (rounding).
+  units) with vendor-aware color schemes (Auto / named / Custom), plus the
+  formatting trio: `divisor` (divide the raw value), `unit` (override the unit
+  token), `decimals` (0–3, zero-padded to the knob width).
 
 Every change persists per tile immediately; the preview at the top of the
 inspector shows exactly what the deck will render.
@@ -89,17 +105,19 @@ in `bin/tile-render.mjs` is the single source of truth:
 `sensor`, `title`, `font`, `fontWeight`, `background`, `titleColor`, `titleSize`,
 `titleY`, `valueColor`, `valueSize`, `valueY`, `offlineColor`, `offlineSize`,
 `graphEnabled`, `graphColor`, `graphHighlightColor`, `graphMin`, `graphMax`,
-`decimals`, `divisor`, `unit`.
+`decimals`, `divisor`, `unit`, `colorScheme`, `formatMap`, `titleMap`. The last
+three: `colorScheme` = auto/named/custom palette; `formatMap` and `titleMap` =
+per-sensor JSON books (format and title memory — built lazily, corruption-tolerant).
 
 ## Architecture
 
 | Piece | Role |
 |---|---|
 | `bin/plugin.js` | SDK action: 2 s VSB poll gated on tile visibility, HWiNFO64 process probe driving the OFFLINE state machine, per-tile image dedupe, bounded SDK awaits, file-based debug log |
-| `bin/tile-render.mjs` | The renderer (`RENDERER_VERSION = cleanroom-1.1.0`): pure functions from settings + sensor record to an SVG data URI. No imports, no state, ~7 µs/tile |
+| `bin/tile-render.mjs` | The renderer (`RENDERER_VERSION = cleanroom-1.4.0`): pure functions from settings + sensor record to an SVG data URI. No imports, no state, ~7 µs/tile |
 | `ui/inspector.html` | Property inspector: sdpi-components UI, live preview, on-demand sensor inventory |
 | `ui/tile-render-classic.js` | **Generated** from the renderer by `scripts/make-inspector-renderer.mjs` (ESM → classic script for the inspector webview). Never hand-edit; a test fails on staleness/drift |
-| `tests/` | 54 tests: unit coverage of formatting/graph/color-scheme logic, golden SVG snapshots (self-seeding), cross-realm parity + staleness gates for the inspector build |
+| `tests/` | 75 tests: unit coverage of formatting/graph/color-scheme/memory logic, golden SVG snapshots (self-seeding), cross-realm parity + staleness gates for the inspector build |
 
 The inspector's sensor dropdown speaks the sdpi-components datasource protocol:
 the plugin answers `sendToPlugin {event: 'populateSensorList'}` with
@@ -120,14 +138,24 @@ renderer change, regenerate the classic build and commit the updated goldens.
 
 ## Cost
 
-Measured on a 16-thread Ryzen 7 (2026-12-18, `TotalProcessorTime` deltas over a
-60 s window with six tiles visible):
+Measured with `TotalProcessorTime` deltas on the owner's 16-thread Ryzen desktop,
+six tiles visible at the 2 s cadence:
 
-| State | One core | All 16 threads |
-|---|---|---|
-| HWiNFO64 running, tiles visible | 0.234% | 0.015% |
-| HWiNFO64 offline (process-probe floor) | ≤0.05% | — |
-| Tiles hidden (60 s heartbeat) | ~0% | ~0% |
+| State | One core | All 16 threads | Measured |
+|---|---|---|---|
+| v1.4.0.1, HWiNFO64 running (steady state, ~11 h uptime) | ~0.34% | ~0.021% | 2026-12-19 |
+| v1.1.0.0, HWiNFO64 running (baseline) | 0.234% | 0.015% | 2026-12-18 |
+| HWiNFO64 offline (process-probe floor) | ≤0.05% | — | 2026-12-18 |
+| Tiles hidden (60 s heartbeat) | ~0% | ~0% | 2026-12-18 |
+
+Same-window context: the Stream Deck app process itself measured ~0.44% of one
+core. The 2 s cadence is one constant (`POLL_INTERVAL_MS`); per-cycle work is a
+single shared registry read plus per-tile renders that skip identical images
+(dedupe). Four feature versions (color schemes, per-sensor format + title memory,
+position presets, decimals cap) moved the footprint from 0.234% to ~0.34% of one
+core — still ~0.02% of total CPU. No A/B against marketplace HWiNFO plugins was
+run (not installed on the test machine); the documented wins over them are the
+OFFLINE state and updatability, not a CPU claim.
 
 ## Privacy
 
