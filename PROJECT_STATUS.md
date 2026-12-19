@@ -1,14 +1,16 @@
 # PROJECT_STATUS — HWiNFO Sensor Tiles (Stream Deck)
 
-**Snapshot (2026-12-19): v1.4.0.2** — size units get a separating space
-("28.0 GB", not "28.0GB"; %/°C stay glued — owner 2026-12-19). v1.4.0.1 removed
+**Snapshot (2026-12-19): v1.4.0.3** — size units AND percent get a separating space
+("28.0 GB" / "78 %"); °C stays glued — the degree symbol adds the pseudo-space
+(owner 2026-12-19). v1.4.0.1 removed
 the native Stream Deck Title field (`UserTitleEnabled: false` + State
 `ShowTitle: false`).
-`RENDERER_VERSION = cleanroom-1.4.1`; 76/76 tests.
-**Deploy status: DEPLOYED + VERIFIED 2026-12-19 07:43Z** — kill-window (4 files:
-renderer + classic build + manifest + package; backup …-v1.4.0.1-pre-v14002-
-20261219): single cleanroom-1.4.1 load line, 6/6, imgSkips=0, zero errors; deck
-capture confirms MEM "28.0 GB" spaced, °C/% glued, no OFFLINE/ERROR. Prior
+`RENDERER_VERSION = cleanroom-1.4.2`; 76/76 tests.
+**Deploy status: DEPLOYED + VERIFIED 2026-12-19 08:16Z** — kill-window (4 files:
+renderer + classic build + manifest + package; backup …-v1.4.0.2-pre-v14003-
+20261219): single cleanroom-1.4.2 load line, 6/6, imgSkips=0, zero errors; deck
+capture confirms VRAM "78 %" / GPU "1 %" / CPU "5 %" spaced, "47°C"/"57°C" glued,
+MEM "28.6 GB" spaced, no OFFLINE/ERROR. Prior
 (v1.4.0.1, 2026-12-18 20:09Z): manifest-only kill-window deploy:
 backup `backup-installed-hwinfosensors-v1.4.0.0-pre-v14001-20261218` → kill (count 0) →
 copy manifest.json + package.json → restart. Post-restart: single cleanroom-1.4.0 load
@@ -35,6 +37,19 @@ tiles already read clean). Both format paths (divisor + truncate) covered.
 76/76 tests (+1 dedicated). Deck-verified post-deploy (capture: MEM "28.0 GB";
 "58°C"/"82%" glued). Committed + pushed to the public repo (alpha line continues;
 version bump still planned after Run 3).
+
+**v1.4.0.3 (2026-12-19 ~03:15 ET):** owner (in bed, same night): "Do what I'm about to
+tell you now not tomorrow morning. For any tile that uses a percent unit [add a] space
+just like we did with our memory. We don't have to do this with temperature because the
+degree symbol adds the pseudo space." `SPACED_UNIT_RE` = size units (KB/MB/GB/TB/PB +
+i-variants) **AND %**; °C stays glued (owner's pseudo-space rule). Both unit sources
+covered — the owner's % tiles (VRAM/GPU/CPU) take the AUTO path (settings.unit empty →
+`unitFromFormatted("86 %")` → "%"). Deck-verified: "78 %"/"1 %"/"5 %" spaced;
+"47°C"/"57°C" glued; "28.6 GB" spaced. `RENDERER_VERSION` cleanroom-1.4.2; manifest
+1.4.0.3 / package 1.4.3; 76/76 (3 assertions updated + 1 auto-% assertion added).
+Deployed 08:16Z (kill-window — first attempt's git-bash `taskkill //F` failed and the
+tasklist count check read a false 0; redone via PowerShell Stop-Process/Get-Process,
+skill pitfall #15); backup …-v1.4.0.2-pre-v14003-20261219. Pushed: HEAD ba94504.
 
 **v1.4.0.1 (2026-12-18 ~20:10 ET):** owner reported two Title fields in the gear — the
 extra one is the Stream Deck app's NATIVE action title field (the app adds it to every
