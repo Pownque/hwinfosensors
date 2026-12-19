@@ -36,7 +36,7 @@
 // No SDK / no child_process here: pure functions, unit-testable in isolation
 // (tests/tile-render.test.mjs — run `node --test tests/` from the plugin dir).
 
-const RENDERER_VERSION = 'cleanroom-1.4.0';
+const RENDERER_VERSION = 'cleanroom-1.4.1';
 const TILE = 144;
 const GRAPH_SAMPLES = 73; // ~2.4 min of history at the 2 s poll cadence
 
@@ -510,6 +510,12 @@ function unitFromFormatted(formatted) {
   return i >= 0 ? s.slice(i + 1).trim() : '';
 }
 
+// Size-unit separator (owner 2026-12-19: "units aren't slammed up against the
+// final number"): a space goes between the value and KB/MB/GB/TB/PB units
+// (and the i-variants). % and °C stay glued — conventional typography, and
+// the owner's other tiles already read clean that way.
+const SIZE_UNIT_RE = /^(?:K|M|G|T|P)(?:i?)B$/i;
+
 // Fractional digits: the no-divisor path TRUNCATES the raw fraction (keeps
 // integer sensor reads clean), then PADS to the requested width so the
 // Decimals knob always means what it says (v1.4.0.0, owner Run 2 item 3:
@@ -539,6 +545,7 @@ function formatValue(settings, formatted, raw) {
   const decimals = clampInt(settings.decimals, 0, 0, 3); // knob capped at 3 (owner Run 2: no use case past thousandths)
   const divisor = toFloat(settings.divisor, 1);
   const unit = String(settings.unit ?? '').trim() || unitFromFormatted(formatted);
+  const unitSep = SIZE_UNIT_RE.test(unit) ? ' ' : '';
   const rawStr = String(raw ?? '').trim();
   const rn = Number(rawStr.replace(/,/g, ''));
   const numeric = rawStr !== '' && Number.isFinite(rn);
@@ -551,10 +558,10 @@ function formatValue(settings, formatted, raw) {
     graphValue = bool ? 100 : 0;
   } else if (numeric && divisor !== 1) {
     const scaled = rn / divisor;
-    display = `${scaled.toFixed(decimals)}${unit}`;
+    display = `${scaled.toFixed(decimals)}${unitSep}${unit}`;
     graphValue = scaled;
   } else if (numeric) {
-    display = `${truncateFraction(rawStr, decimals)}${unit}`;
+    display = `${truncateFraction(rawStr, decimals)}${unitSep}${unit}`;
     graphValue = rn;
   } else {
     display = rawStr;

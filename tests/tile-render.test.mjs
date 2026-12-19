@@ -138,7 +138,7 @@ test('unitFromFormatted: trailing token only', () => {
 
 test('formatValue: GB path divides, ROUNDS, appends unit override', () => {
   const f = formatValue(MEM, '29,555 MB', '29555');
-  assert.equal(f.display, '28.9GB'); // 29555/1024 = 28.862 -> toFixed(1)
+  assert.equal(f.display, '28.9 GB'); // 29555/1024 = 28.862 -> toFixed(1); size unit gets the space (v1.4.0.2)
   assert.ok(Math.abs(f.graphValue - 29555 / 1024) < 1e-9);
 });
 
@@ -154,7 +154,7 @@ test('formatValue: no-divisor path truncates the raw fraction', () => {
 test('formatValue: fraction pads to the knob width (Run 2 item 3)', () => {
   assert.equal(formatValue(S({ decimals: '3' }), '51.4 °C', '51.4').display, '51.400°C');
   assert.equal(formatValue(S({ decimals: '2' }), '51.4 °C', '51.4').display, '51.40°C');
-  assert.equal(formatValue(S({ decimals: '2' }), '29555 MB', '29555').display, '29555.00MB');
+  assert.equal(formatValue(S({ decimals: '2' }), '29555 MB', '29555').display, '29555.00 MB');
   // Raw with MORE decimals than the knob still truncates
   assert.equal(formatValue(S({ decimals: '1' }), '51.43 °C', '51.43').display, '51.4°C');
 });
@@ -166,15 +166,25 @@ test('formatValue: decimals clamped to 0..3 (knob cap)', () => {
 
 test('formatValue: integers stay clean with default decimals', () => {
   const f = formatValue(S(), '29,555 MB', '29555');
-  assert.equal(f.display, '29555MB');
+  assert.equal(f.display, '29555 MB');
   assert.equal(f.graphValue, 29555);
 });
 
 test('formatValue: unit override beats the formatted token; auto otherwise', () => {
   const over = formatValue(S({ unit: 'GiB' }), '29,555 MB', '29555');
-  assert.equal(over.display, '29555GiB');
+  assert.equal(over.display, '29555 GiB');
   const auto = formatValue(S(), '29,555 MB', '29555');
-  assert.equal(auto.display, '29555MB');
+  assert.equal(auto.display, '29555 MB');
+});
+
+// v1.4.0.2 (owner 2026-12-19): size units get a separating space — "29.0 GB",
+// not "29.0GB". % and °C stay glued (conventional typography).
+test('formatValue: space before size units only (owner 2026-12-19)', () => {
+  assert.equal(formatValue(MEM, '29,555 MB', '29555').display, '28.9 GB');
+  assert.equal(formatValue(S({ unit: 'GiB' }), '29,555 MB', '29555').display, '29555 GiB');
+  assert.equal(formatValue(S({ decimals: '2' }), '29555 MB', '29555').display, '29555.00 MB');
+  assert.equal(formatValue(S({ unit: '%' }), '47', '47').display, '47%');
+  assert.equal(formatValue(S({ unit: '°C' }), '54', '54').display, '54°C');
 });
 
 test('formatValue: boolean sensors pass through, graph 0/100', () => {
@@ -665,7 +675,7 @@ test('switch round-trip: MEM GB package survives a detour through a % sensor', (
   assert.equal(draft.unit, 'GB'); assert.equal(draft.divisor, '1024');
   assert.equal(draft.decimals, '1'); assert.equal(draft.graphMax, '32');
   const g = formatValue(draft, '29,825 MB', '29825');
-  assert.equal(g.display, '29.1GB');
+  assert.equal(g.display, '29.1 GB');
   // The book keeps both sensors' setups
   const book = parseFormatMap(draft.formatMap);
   assert.equal(book['Physical Memory Used'].unit, 'GB');

@@ -1,10 +1,15 @@
 # PROJECT_STATUS — HWiNFO Sensor Tiles (Stream Deck)
 
-**Snapshot (2026-12-18): v1.4.0.1** — the native Stream Deck Title field removed from
-every tile's gear (`UserTitleEnabled: false` + State `ShowTitle: false` — fully
-plugin-owned face; the field never controlled our baked titles).
-`RENDERER_VERSION = cleanroom-1.4.0`; 75/75 tests.
-**Deploy status: DEPLOYED + VERIFIED 2026-12-18 20:09Z** — manifest-only kill-window deploy:
+**Snapshot (2026-12-19): v1.4.0.2** — size units get a separating space
+("28.0 GB", not "28.0GB"; %/°C stay glued — owner 2026-12-19). v1.4.0.1 removed
+the native Stream Deck Title field (`UserTitleEnabled: false` + State
+`ShowTitle: false`).
+`RENDERER_VERSION = cleanroom-1.4.1`; 76/76 tests.
+**Deploy status: DEPLOYED + VERIFIED 2026-12-19 07:43Z** — kill-window (4 files:
+renderer + classic build + manifest + package; backup …-v1.4.0.1-pre-v14002-
+20261219): single cleanroom-1.4.1 load line, 6/6, imgSkips=0, zero errors; deck
+capture confirms MEM "28.0 GB" spaced, °C/% glued, no OFFLINE/ERROR. Prior
+(v1.4.0.1, 2026-12-18 20:09Z): manifest-only kill-window deploy:
 backup `backup-installed-hwinfosensors-v1.4.0.0-pre-v14001-20261218` → kill (count 0) →
 copy manifest.json + package.json → restart. Post-restart: single cleanroom-1.4.0 load
 line, 6/6 tiles, imgSkips=0, zero errors, installed manifest verified 1.4.0.1 + both flags.
@@ -20,6 +25,16 @@ pushing (owner ask: "make sure the actual gains are accurate"): plugin process
 core same window; v1.1.0.0 baseline 0.234% — four feature versions later, still
 ≤0.4% of one core. No store-plugin A/B (com.5e.hwinfo-reader not installed on the
 test machine — removed at cutover); repo README states this honestly.
+
+**v1.4.0.2 (2026-12-19 ~02:45 ET):** owner (in bed): "Add a space for the memory
+sensor between the final numerical unit and the megabyte and/or gigabyte unit so
+that the units aren't slammed up against the final number." `formatValue` now
+separates SIZE units (KB/MB/GB/TB/PB + i-variants, case-insensitive) with a space
+— "28.0 GB"; % and °C stay glued (conventional typography; the owner's other
+tiles already read clean). Both format paths (divisor + truncate) covered.
+76/76 tests (+1 dedicated). Deck-verified post-deploy (capture: MEM "28.0 GB";
+"58°C"/"82%" glued). Committed + pushed to the public repo (alpha line continues;
+version bump still planned after Run 3).
 
 **v1.4.0.1 (2026-12-18 ~20:10 ET):** owner reported two Title fields in the gear — the
 extra one is the Stream Deck app's NATIVE action title field (the app adds it to every

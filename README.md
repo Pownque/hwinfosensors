@@ -91,7 +91,8 @@ Select a tile and open its property inspector (gear icon). Four tabs:
 - **Graph** — enable/disable the history graph, its colors and range (in display
   units) with vendor-aware color schemes (Auto / named / Custom), plus the
   formatting trio: `divisor` (divide the raw value), `unit` (override the unit
-  token), `decimals` (0–3, zero-padded to the knob width).
+  token), `decimals` (0–3, zero-padded to the knob width); size units
+  (KB/MB/GB/TB/PB) render with a separating space ("28.0 GB").
 
 Every change persists per tile immediately; the preview at the top of the
 inspector shows exactly what the deck will render.
@@ -114,10 +115,10 @@ per-sensor JSON books (format and title memory — built lazily, corruption-tole
 | Piece | Role |
 |---|---|
 | `bin/plugin.js` | SDK action: 2 s VSB poll gated on tile visibility, HWiNFO64 process probe driving the OFFLINE state machine, per-tile image dedupe, bounded SDK awaits, file-based debug log |
-| `bin/tile-render.mjs` | The renderer (`RENDERER_VERSION = cleanroom-1.4.0`): pure functions from settings + sensor record to an SVG data URI. No imports, no state, ~7 µs/tile |
+| `bin/tile-render.mjs` | The renderer (`RENDERER_VERSION = cleanroom-1.4.1`): pure functions from settings + sensor record to an SVG data URI. No imports, no state, ~7 µs/tile |
 | `ui/inspector.html` | Property inspector: sdpi-components UI, live preview, on-demand sensor inventory |
 | `ui/tile-render-classic.js` | **Generated** from the renderer by `scripts/make-inspector-renderer.mjs` (ESM → classic script for the inspector webview). Never hand-edit; a test fails on staleness/drift |
-| `tests/` | 75 tests: unit coverage of formatting/graph/color-scheme/memory logic, golden SVG snapshots (self-seeding), cross-realm parity + staleness gates for the inspector build |
+| `tests/` | 76 tests: unit coverage of formatting/graph/color-scheme/memory logic, golden SVG snapshots (self-seeding), cross-realm parity + staleness gates for the inspector build |
 
 The inspector's sensor dropdown speaks the sdpi-components datasource protocol:
 the plugin answers `sendToPlugin {event: 'populateSensorList'}` with
