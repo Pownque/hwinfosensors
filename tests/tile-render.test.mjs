@@ -22,6 +22,7 @@ import {
   saveFormatUnder, formatPatchFor,
   presetTitleFor, parseTitleMap, stringifyTitleMap, saveTitleUnder, titlePatchFor,
   POSITION_PRESETS, positionPresetFor, applyPositionPreset,
+  POLL_RATES_MS, DEFAULT_POLL_RATE_MS, parsePollRate,
 } from '../bin/tile-render.mjs';
 
 const S = (over = {}) => Object.assign(defaultSettings(), over);
@@ -729,4 +730,26 @@ test('normalizeSettings: formatMap passes through as string; legacy => ""', () =
   assert.equal(withBook.formatMap, '{"A":{"unit":"GB"}}');
   assert.deepEqual(parseFormatMap(withBook.formatMap), { A: { unit: 'GB' } });
   assert.equal(defaultSettings().formatMap, '');
+});
+
+// ------------------------------------------------- poll-rate knob (v1.5.1.0)
+
+test('POLL_RATES_MS: the four owner-chosen rates, ascending, 2 s default inside', () => {
+  assert.deepEqual(POLL_RATES_MS, [500, 1000, 2000, 3000]);
+  assert.equal(DEFAULT_POLL_RATE_MS, 2000);
+  assert.ok(POLL_RATES_MS.includes(DEFAULT_POLL_RATE_MS), 'default must be an offered rate');
+});
+
+test('parsePollRate: the four rates (number or string); everything else => null', () => {
+  assert.equal(parsePollRate(500), 500);
+  assert.equal(parsePollRate('1000'), 1000);
+  assert.equal(parsePollRate(2000), 2000);
+  assert.equal(parsePollRate('3000'), 3000);
+  assert.equal(parsePollRate(1500), null);      // not offered
+  assert.equal(parsePollRate(0), null);
+  assert.equal(parsePollRate(-500), null);
+  assert.equal(parsePollRate('fast'), null);
+  assert.equal(parsePollRate(null), null);
+  assert.equal(parsePollRate(undefined), null);
+  assert.equal(parsePollRate({}), null);
 });

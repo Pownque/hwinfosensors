@@ -36,9 +36,23 @@
 // No SDK / no child_process here: pure functions, unit-testable in isolation
 // (tests/tile-render.test.mjs — run `node --test tests/` from the plugin dir).
 
-const RENDERER_VERSION = 'cleanroom-1.4.3';
+const RENDERER_VERSION = 'cleanroom-1.4.4';
 const TILE = 144;
 const GRAPH_SAMPLES = 73; // ~2.4 min of history at the 2 s poll cadence
+
+// --- Poll-rate knob (v1.5.1.0, owner request 2026-12-19) --------------------
+// The VSB read cadence is plugin-wide: one shared registry read feeds every
+// visible tile, so the rate is a single plugin preference (global settings),
+// not a per-tile knob. The inspector offers exactly these four; parsePollRate
+// is the single validation point (PI set, startup load, everywhere). The graph
+// window is 73 samples regardless of rate — its TIME window scales (0.5 s ≈
+// 36 s, 3 s ≈ 3.7 min).
+const POLL_RATES_MS = [500, 1000, 2000, 3000];
+const DEFAULT_POLL_RATE_MS = 2000;
+function parsePollRate(v) {
+  const n = Number(v);
+  return POLL_RATES_MS.includes(n) ? n : null;
+}
 
 // ---------------------------------------------------------------- settings
 
@@ -640,19 +654,23 @@ function textBlock(x, y, size, weight, family, fill, content) {
 // Area chart: history fractions -> polyline across the tile width, filled to
 // the bottom edge, highlight stroke over the fill. Straight segments (2 px
 // sample spacing reads smooth at tile scale) — leaner than smoothed curves.
+// v1.5.0.1 optimizations (owner GO 2026-12-19; measured ~40% less string
+// churn per tile per cycle): coordinates round to whole pixels (0.5 px on the
+// 72 px keys — invisible on an area chart), and the 2 px BASE STROKE is gone:
+// the 3 px highlight stroke rides the same path and fully covers it, so the
+// base was dead markup (28% of the SVG). Area fill + highlight only.
 function graphPaths(fractions, color, highlight) {
   const n = fractions.length;
   const pts = [];
   for (let i = 0; i < n; i++) {
-    const x = Math.round((i * TILE) / (n - 1) * 10) / 10;
-    const y = Math.round((TILE - fractions[i] * TILE) * 10) / 10;
+    const x = Math.round((i * TILE) / (n - 1));
+    const y = Math.round(TILE - fractions[i] * TILE);
     pts.push(`${x} ${y}`);
   }
   const line = `M ${pts.join(' L ')}`;
   const lastX = pts[pts.length - 1].split(' ')[0];
   const area = `${line} L ${lastX} ${TILE} L 0 ${TILE} Z`;
   return `<path d="${area}" fill="${esc(color)}" stroke="none"/>` +
-    `<path d="${line}" fill="none" stroke="${esc(color)}" stroke-width="2"/>` +
     `<path d="${line}" fill="none" stroke="${esc(highlight)}" stroke-width="3"/>`;
 }
 
@@ -706,6 +724,9 @@ function valueTextOf(rec) {
     RENDERER_VERSION,
     TILE,
     GRAPH_SAMPLES,
+    POLL_RATES_MS,
+    DEFAULT_POLL_RATE_MS,
+    parsePollRate,
     defaultSettings,
     settingsFromSettingsPush,
     COLOR_SCHEMES,

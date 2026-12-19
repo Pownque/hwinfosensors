@@ -38,13 +38,25 @@
 // before the colorScheme field existed normalize to 'custom': existing tiles
 // are never repainted without the owner asking.
 //
-// Polling: one cycle per POLL_INTERVAL_MS (2 s, owner-tuned) while any tile
-// is visible - process check every cycle, registry read only when online.
+// Polling: one cycle per pollIntervalMs while any tile is visible - process
+// check every cycle, registry read only when online. The cadence is a
+// USER-SELECTABLE preference since v1.5.1.0 (owner request): 0.5/1/2/3 s via
+// the inspector's "Polling rate" select, persisted in GLOBAL settings — the
+// VSB read is shared by every tile, so the rate is plugin-wide, not per-tile.
+// Default 2 s (owner-tuned 2026-12-18); the tick line carries the live rate.
 // Renders are DEDUPED: an image identical to the last one sent is not pushed
 // again (a static OFFLINE tile then costs zero app traffic). No cycle
 // overlaps (re-entrancy guard). The poller starts on the first willAppear and
 // lives with the process; while no sensor tile is on screen only the cheap
 // hidden heartbeat runs (60s).
+//
+// Master-gate (owner design 2026-12-19): polling is gated on the master
+// toggle button's intent, read from D:/AI/state/hwinfo-master.txt (written by
+// the toggle plugin). No heartbeat / no probes while the master is intended
+// OFF ("true performance mode"); a crash (intended ON but HWiNFO dead) latches
+// the gate off + signals the toggle (hwinfo-sensor.txt crashedGen) to repaint
+// its master tile amber. A long-hold of the master = manual resync. Watchers
+// are fs.watch (event-driven, no resident polling). See bin/master-gate.mjs.
 //
 // Debug log: %APPDATA%\Elgato\StreamDeck\hwinfosensors-debug.log, override with
 // HWINFOSensors_DEBUG_LOG. Writes are guarded: an unwritable location silently
@@ -53,13 +65,15 @@
 // would spam. imgSkips on the tick line proves the dedupe is working.)
 
 import { execFile } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync, mkdirSync, watch } from 'node:fs';
 import { streamDeck, SingletonAction, action } from '@elgato/streamdeck';
 import {
   RENDERER_VERSION, defaultSettings, settingsFromSettingsPush, parseVsbOutput,
   findSensor, formatValue, GraphBuffer, renderTile, renderOffline, valueTextOf,
   parseCpuVendor, parseGpuVendors, normalizeSettings,
+  parsePollRate, DEFAULT_POLL_RATE_MS,
 } from './tile-render.mjs';
+import { parseMaster, computePollEnabled, decideCrash, makeSensorPayload, isStarting, START_GRACE_MS } from './master-gate.mjs';
 
 const DEBUG_LOG = process.env.HWINFOSensors_DEBUG_LOG
   || ((process.platform === 'win32' && process.env.APPDATA)
@@ -74,7 +88,7 @@ function log(msg, level) {
     else if (streamDeck.logger && streamDeck.logger.info) streamDeck.logger.info(msg);
   } catch (e) { /* logging must never break the plugin */ }
 }
-dbg('=== hwinfosensors plugin module loaded (renderer ' + RENDERER_VERSION + ') ===');
+dbg('=== hwinfosensors plugin module loaded (renderer ' + RENDERER_VERSION + ', master-gate TEST build + desync fixes) ===');
 
 // --- process check: is HWiNFO64 running? true | false | null (unknown) ---
 const TASK_RE = /HWiNFO64\.EXE/i;
@@ -254,11 +268,13 @@ let pollStart = 0;
 // response wedged the plain boolean guard and froze the tiles permanently
 // (symptom: tiles stuck at last render, zero CPU, zero spawns).
 const POLL_STALE_MS = 20000;   // scaled to the 2s cadence (10 missed ticks)
-// Cadence knob (owner-tuned 2026-12-18, was 1 Hz): 2 s halves the per-second
-// spawns. HWiNFO's own VSB refresh is ~1-2 s, so nothing perceptible is lost;
-// the graph keeps its 73-sample cap, so a slower cadence = a longer visible
-// window (~2.4 min instead of ~1.2).
-const POLL_INTERVAL_MS = 2000;
+// Cadence: USER-SELECTABLE since v1.5.1.0 (owner request) — 0.5/1/2/3 s via
+// the inspector's "Polling rate" select, persisted in global settings
+// (POLL_RATES_MS + parsePollRate live in tile-render.mjs, unit-tested). The
+// default stays the owner-tuned 2 s (2026-12-18: halves the per-second spawns;
+// HWiNFO's own VSB refresh is ~1-2 s). The graph keeps its 73-sample cap, so
+// the cadence scales the window in TIME (0.5 s ≈ 36 s, 3 s ≈ 3.7 min).
+let pollIntervalMs = DEFAULT_POLL_RATE_MS;
 // Hidden-heartbeat: when the app reports no sensor tiles on screen, drop to
 // a cheap 60s re-check (owner's choice 2026-12-18, was 15s) instead of the
 // poll cadence - but still re-check, because
@@ -275,6 +291,218 @@ let cycleCount = 0;
 let imgSkips = 0;   // cumulative deduped setImage pushes (tick-line proof)
 let lastCycleEnd = 0;
 let globalOffline = null;   // for one-time edge logging across all tiles
+
+// --- poll-rate machinery (v1.5.1.0) -----------------------------------------
+function pollTickBody() {
+  // Instrumentation (2026-12-18 freeze hunt): the interval fired once
+  // and then went silent in two consecutive processes. Log tick state
+  // so a dead/silent loop is provable either way.
+  tickCount++;
+  if (tickCount <= 3 || tickCount % 10 === 0) {
+    dbg('tick ' + tickCount + ' (visible=' + [...recs.values()].filter((r) => r.visible).length +
+      '/' + recs.size + ', rate=' + pollIntervalMs + 'ms, polling=' + polling + ', cycles=' + cycleCount +
+      ', idle=' + (lastCycleEnd ? Date.now() - lastCycleEnd : -1) + 'ms, imgSkips=' + imgSkips + ')');
+  }
+  // .catch: an async interval callback with a bare reference turns any
+  // rejection into an unhandled rejection (silently swallowed under the
+  // SDK's handler) - log it and keep the loop alive instead.
+  pollOnce().catch((e) => dbg('pollOnce rejected: ' + ((e && e.message) || e)));
+}
+
+function restartPollTimer(reason) {
+  if (!pollTimer) return;
+  clearInterval(pollTimer);
+  pollTimer = setInterval(pollTickBody, pollIntervalMs);
+  dbg('poller restarted at ' + pollIntervalMs + 'ms' + (reason ? ' (' + reason + ')' : ''));
+}
+
+// Read the persisted rate at startup so a restart keeps the owner's choice
+// (global settings survive app + plugin restarts). Fire-and-forget: the
+// poller may already be running at the default — a stored rate restarts it.
+// Failure => default, never block (the poller runs regardless).
+async function loadPollRatePreference() {
+  try {
+    const gs = await withTimeout(streamDeck.settings.getGlobalSettings(), 5000, 'getGlobalSettings');
+    const r = parsePollRate(gs && gs.pollRateMs);
+    if (!r) {
+      dbg('global poll rate: none stored - default ' + DEFAULT_POLL_RATE_MS + 'ms');
+      return;
+    }
+    if (r !== pollIntervalMs) {
+      pollIntervalMs = r;
+      dbg('global poll rate loaded: ' + r + 'ms');
+      restartPollTimer('global preference');
+    } else {
+      dbg('global poll rate: ' + r + 'ms (already active)');
+    }
+  } catch (e) {
+    dbg('getGlobalSettings failed (default rate): ' + ((e && e.message) || e));
+  }
+}
+
+async function replyPollRate(rateMs, changed) {
+  try {
+    await streamDeck.ui.sendToPropertyInspector({ event: 'pollRate', rateMs: rateMs, changed: !!changed });
+  } catch (e) {
+    dbg('inspector: pollRate reply failed: ' + ((e && e.message) || e));
+  }
+}
+
+// --- master-gate channel (owner design 2026-12-19) -------------------------
+// The master-toggle plugin WRITES D:/AI/state/hwinfo-master.txt {intended,
+// masterGen} on every tap/hold; this plugin READS it to gate polling: no
+// heartbeat and no probes while the master is intended OFF ("true performance
+// mode"). This plugin WRITES D:/AI/state/hwinfo-sensor.txt {alive, crashedGen}
+// (the toggle watches it): on a crash - intended ON but HWiNFO dead - it bumps
+// crashedGen so the toggle repaints its master tile amber (offline). Both
+// watchers are fs.watch (event-driven OS notifications, NOT polling - the
+// owner's no-resident-polling rule). Pure logic lives in master-gate.mjs.
+const STATE_DIR = 'D:/AI/state';
+const MASTER_FILE = STATE_DIR + '/hwinfo-master.txt';
+const SENSOR_FILE = STATE_DIR + '/hwinfo-sensor.txt';
+function ensureStateDir() { try { mkdirSync(STATE_DIR, { recursive: true }); } catch (e) { /* exists */ } }
+function readMasterFile() {
+  try { return parseMaster(readFileSync(MASTER_FILE, 'utf8')); } catch (e) { return null; }
+}
+function writeSensorFile(alive, crashedGen) {
+  ensureStateDir();
+  try { writeFileSync(SENSOR_FILE, JSON.stringify(makeSensorPayload(alive, crashedGen))); }
+  catch (e) { dbg('writeSensorFile FAILED: ' + ((e && e.message) || e)); }
+}
+
+let masterOn = true;          // intended state from the master file; default true
+                              // (safe: tiles work until the owner turns master off)
+let crashed = false;          // latched crash state (intended-on + dead detected)
+let lastMasterGen = -1;       // last seen masterGen (resync trigger)
+let lastCrashedGen = 0;       // our crashedGen counter (bumped on the crash edge)
+let lastWrittenAlive = null;  // last alive value written (write-on-change only)
+
+function pollEnabled() { return computePollEnabled(masterOn, crashed); }
+
+// Start/stop the poller timer from the gate. TRUE performance mode: when
+// disabled the timer is CLEARED (no ticks at all, not even cheap early-returns).
+function syncPollerGate(reason) {
+  const want = pollEnabled() && recs.size > 0;
+  if (want && !pollTimer) {
+    pollTimer = setInterval(pollTickBody, pollIntervalMs);
+    dbg('poller gate ON (' + (reason || '') + '): timer started at ' + pollIntervalMs + 'ms');
+  } else if (!want && pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+    dbg('poller gate OFF (' + (reason || '') + '): timer cleared (master off / crashed)');
+  }
+}
+
+// Evaluate the master gate + maintain the sensor file after a probe verdict.
+// `running`: true | false | null (null = probe glitch: change nothing - the
+// uncertainty rule; the gate keeps its current state).
+async function evaluateMasterGate(running) {
+  if (running === false) {
+    // HWiNFO dead: re-read intent FRESH (guards the user-initiated-off race -
+    // the toggle writes intended=off before HWiNFO finishes stopping).
+    const m = readMasterFile();
+    const intendedFresh = m ? m.intended : null;
+    const sinceMaster = m && m.updatedAt ? Date.now() - Date.parse(m.updatedAt) : Infinity;
+    // DESYNC FIX 1: a master-on write fires the start task; HWiNFO takes a few
+    // seconds to come up. A probe within START_GRACE_MS of that write is HWiNFO
+    // STARTING, not crashed - do NOT latch the gate / signal amber; keep polling
+    // so we catch it when it arrives. (Tiles render OFFLINE this cycle via
+    // updateRec and flip live on the next alive probe.)
+    if (isStarting(intendedFresh, sinceMaster)) {
+      dbg('HWiNFO dead but master-on is recent (' + sinceMaster + 'ms < ' + START_GRACE_MS + ') - STARTING, not crashed');
+      if (lastWrittenAlive !== false) { writeSensorFile(false, lastCrashedGen); lastWrittenAlive = false; }
+      return;
+    }
+    if (decideCrash(intendedFresh, false)) {
+      // GENUINE crash: master intended ON (not a recent tap) and HWiNFO dead.
+      if (!crashed) {
+        crashed = true;
+        lastCrashedGen += 1;                       // bump on the EDGE only
+        writeSensorFile(false, lastCrashedGen);    // signal the toggle -> amber
+        lastWrittenAlive = false;
+        dbg('CRASH DETECTED: master intended ON but HWiNFO dead - amber flip + gate latch off');
+        log('hwinfosensors: HWiNFO crashed while master ON - master tile flips offline');
+        syncPollerGate('crash');                   // clears the timer
+      }
+      // already crashed: the toggle is already amber; no re-signal needed.
+    } else if (lastWrittenAlive !== false) {
+      writeSensorFile(false, lastCrashedGen);      // expected off: record, no signal
+      lastWrittenAlive = false;
+    }
+  } else if (running === true) {
+    if (crashed) {
+      crashed = false;
+      dbg('RECOVERY: HWiNFO alive - crash latch cleared, gate back on');
+      log('hwinfosensors: HWiNFO recovered - master gate re-enabled');
+    }
+    if (lastWrittenAlive !== true) { writeSensorFile(true, lastCrashedGen); lastWrittenAlive = true; }
+    syncPollerGate('alive');
+  }
+  // running === null: no change (uncertainty rule).
+}
+
+// Force one full resync over ALL records (the hold gesture's ping, and every
+// master-file change). Updates tiles to reality + re-evaluates the gate.
+async function forceResync(reason) {
+  if (recs.size === 0) { syncPollerGate('forceResync-empty'); return; }
+  dbg('forceResync (' + reason + ')');
+  await runCycle([...recs.values()]);
+  syncPollerGate('forceResync');
+}
+
+// DESYNC FIX 2: render every known tile OFFLINE (one-time, no polling). Used
+// when the master is turned OFF: the owner's intent is clear, so the tiles show
+// OFFLINE now instead of freezing on the last live values (the stop task takes
+// a few seconds, so a probe right at master-off can still see HWiNFO alive and
+// would otherwise leave the tiles live forever once the gate clears).
+async function renderAllOffline(reason) {
+  if (recs.size === 0) return;
+  let n = 0;
+  for (const rec of recs.values()) {
+    rec.offline = true;
+    rec.lastSensorValue = undefined;
+    await renderRec(rec);
+    n++;
+  }
+  dbg('rendered ' + n + ' tile(s) OFFLINE (' + reason + ')');
+}
+
+// Watch the master file: the toggle writes it on every tap/hold. On an intent
+// flip or a masterGen bump, act on the new intent.
+function startMasterWatch() {
+  try {
+    watch(STATE_DIR, { persistent: true }, () => {
+      const m = readMasterFile();
+      if (!m) return;
+      const intendedChanged = m.intended !== null && m.intended !== masterOn;
+      const genChanged = m.masterGen !== lastMasterGen;
+      if (m.intended !== null) masterOn = m.intended;
+      if (genChanged) lastMasterGen = m.masterGen;
+      if (intendedChanged || genChanged) {
+        dbg('master-gate: intended=' + masterOn + ' masterGen=' + lastMasterGen +
+          ' (intendedChanged=' + intendedChanged + ', genChanged=' + genChanged + ')');
+        if (masterOn === false) {
+          // Master turned OFF: tiles OFFLINE now (fix 2) + gate off.
+          renderAllOffline('master off').catch((e) => dbg('renderAllOffline failed: ' + ((e && e.message) || e)));
+          syncPollerGate('master off');
+        } else {
+          // Master turned ON (or a resync ping): a FRESH master-on request
+          // supersedes any previous crash latch - clear it so the gate comes
+          // back ON and we poll for HWiNFO arriving. (Without this, a recovery
+          // tap on an amber master would leave crashed=true -> gate stays OFF
+          // -> the sensor never sees HWiNFO start -> persistent desync.)
+          if (crashed) { crashed = false; dbg('crash latch cleared by fresh master-on request'); }
+          // Resync to reality (fix 1's grace prevents a false crash while
+          // HWiNFO starts) + gate on.
+          forceResync('master file change').catch((e) => dbg('forceResync failed: ' + ((e && e.message) || e)));
+          syncPollerGate('master on');
+        }
+      }
+    });
+    dbg('master file watch started on ' + STATE_DIR);
+  } catch (e) { dbg('master file watch FAILED: ' + ((e && e.message) || e)); }
+}
+
 async function runCycle(targets) {
   const gen = ++pollGen;
   polling = true;
@@ -289,6 +517,7 @@ async function runCycle(targets) {
       log('hwinfosensors: ' + edge);
     }
     globalOffline = offline;
+    await evaluateMasterGate(running);   // master-gate: sensor file + crash/recovery + gate
     for (const rec of targets) await updateRec(rec, running, vsb);
   } finally {
     if (pollGen === gen) polling = false;  // a superseded (hung) cycle must not clear the live guard
@@ -338,24 +567,16 @@ class SensorAction extends SingletonAction {
     const vsb = running === false ? null : await readVsb();
     if (globalOffline === null) globalOffline = running === false;
     await updateRec(rec, running, vsb);
-    if (!pollTimer) {
-      pollTimer = setInterval(() => {
-        // Instrumentation (2026-12-18 freeze hunt): the interval fired once
-        // and then went silent in two consecutive processes. Log tick state
-        // so a dead/silent loop is provable either way.
-        tickCount++;
-        if (tickCount <= 3 || tickCount % 10 === 0) {
-          dbg('tick ' + tickCount + ' (visible=' + [...recs.values()].filter((r) => r.visible).length +
-            '/' + recs.size + ', polling=' + polling + ', cycles=' + cycleCount +
-            ', idle=' + (lastCycleEnd ? Date.now() - lastCycleEnd : -1) + 'ms, imgSkips=' + imgSkips + ')');
-        }
-        // .catch: an async interval callback with a bare reference turns any
-        // rejection into an unhandled rejection (silently swallowed under the
-        // SDK's handler) - log it and keep the loop alive instead.
-        pollOnce().catch((e) => dbg('pollOnce rejected: ' + ((e && e.message) || e)));
-      }, POLL_INTERVAL_MS);
-      dbg('poller timer started');
+    // master-gate: re-read the master file (fallback for a missed watcher
+    // event), evaluate the gate/crash state for this resync, then gate the
+    // poller. (Replaces the old unconditional timer start.)
+    const m = readMasterFile();
+    if (m) {
+      if (m.intended !== null) masterOn = m.intended;
+      if (m.masterGen !== lastMasterGen) lastMasterGen = m.masterGen;
     }
+    await evaluateMasterGate(running);
+    syncPollerGate('willAppear');
   }
 
   async onWillDisappear(ev) {
@@ -408,6 +629,32 @@ class SensorAction extends SingletonAction {
   // dropdown's refresh icon is the natural retry).
   async onSendToPlugin(ev) {
     const p = ev.payload ?? {};
+    // --- poll-rate select (v1.5.1.0) -----------------------------------------
+    if (p.event === 'getPollRate') {
+      await replyPollRate(pollIntervalMs, false);
+      return;
+    }
+    if (p.event === 'setPollRate') {
+      const r = parsePollRate(p.rateMs);
+      if (!r) {
+        dbg('inspector: setPollRate REJECTED (invalid rate: ' + JSON.stringify(p.rateMs) +
+          ') - replying the live value');
+        await replyPollRate(pollIntervalMs, false);
+        return;
+      }
+      const changed = r !== pollIntervalMs;
+      pollIntervalMs = r;
+      try {
+        await withTimeout(streamDeck.settings.setGlobalSettings({ pollRateMs: r }), 5000, 'setGlobalSettings');
+        dbg('poll rate set to ' + r + 'ms (persisted in global settings)');
+        log('hwinfosensors: poll rate = ' + (r / 1000) + 's');
+      } catch (e) {
+        dbg('setGlobalSettings failed (rate active this session only): ' + ((e && e.message) || e));
+      }
+      if (changed) restartPollTimer('inspector select');
+      await replyPollRate(r, changed);
+      return;
+    }
     if (p.event !== 'populateSensorList') return;
     const inv = await buildSensorInventory();
     const v = inv.vendors || { cpuVendor: null, gpuVendors: [] };
@@ -441,6 +688,18 @@ try {
   await streamDeck.connect();
   log('HWiNFO Sensors (local) plugin connected to Stream Deck.');
   dbg('connected');
+  loadPollRatePreference();   // v1.5.1.0: fire-and-forget (its own catch)
+  // --- master-gate startup (owner 2026-12-19) ---
+  const m0 = readMasterFile();
+  if (m0) {
+    if (m0.intended !== null) masterOn = m0.intended;
+    lastMasterGen = m0.masterGen;
+    dbg('master-gate startup: intended=' + masterOn + ' masterGen=' + lastMasterGen);
+  } else {
+    dbg('master-gate startup: no master file yet - defaulting intended=on (polling enabled)');
+  }
+  startMasterWatch();
+  syncPollerGate('startup');
 } catch (e) {
-  log('connect failed: ' + (e && e.message ? e.message : String(e)), 'error');
+  log('connect failed: ' + ((e && e.message) || e), 'error');
 }

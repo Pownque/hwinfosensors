@@ -1,16 +1,25 @@
 # PROJECT_STATUS — HWiNFO Sensor Tiles (Stream Deck)
 
-**Snapshot (2026-12-19): v1.5.0.0** — version bump after the owner's test
-campaign: Run 3/3b retests + the isolated A/B against the marketplace plugin
-(0.339% vs 0.599% one-core median — Cost section + campaign entry below).
-v1.4.0.5: inspector title suggestion + reset button; v1.4.0.4: value auto-fit;
-v1.4.0.3: size-unit + percent spacing.
-`RENDERER_VERSION = cleanroom-1.4.3`; 78/78 tests.
-**Deploy status: DEPLOYED + VERIFIED 2026-12-19 19:31Z** — version-bump window
-(manifest + package, deployed with the A/B cleanup): single cleanroom-1.4.3 load
-line, 6/6, imgSkips=0, zero errors; deck capture confirms all six tiles restored
-(Temp title on the CPU tile, percent spacing, no OFFLINE/ERROR), pager back to
-one page. Prior
+**Snapshot (2026-12-19): v1.6.0.0 — OFFICIAL** (owner test campaign clean ~23:10Z). **Master-gate** (owner design): the companion toggle plugin writes an intent file (`D:/AI/state/hwinfo-master.txt` {intended, masterGen, updatedAt}); the sensor gates its poller on it — **true performance mode** (timer CLEARED while master is off: zero registry reads), crash detection (intended-on + HWiNFO dead → tiles OFFLINE + master tile amber via the `hwinfo-sensor.txt` {alive, crashedGen} signal), a 12 s **start grace** (a dead probe within 12 s of a master-on = HWiNFO launching, not crashed), master-off → tiles OFFLINE immediately, hold-to-resync. **Desync fixes (owner-retest-driven):** the grace was dead on arrival — `parseMaster` never surfaced `updatedAt` (it stayed buried in `raw`) → `sinceMaster = Infinity` → `isStarting` always false → every dead-during-launch probe false-crashed; fixed + a regression test now walks the parse→read path (the old tests fed `isStarting` correct inputs directly, which is why 86/86 missed it). Also: the tap sets intent from the ACTUAL running state (fixes amber recovery), the tap poll-loop never early-breaks on 'offline' (rides out slow launches), a fresh master-on clears a stale crash latch, + the sensor grace is aligned to the toggle's 12 s POLL_MAX_MS. Carries the v1.5.x line (polling-rate knob 0.5/1/2/3 s + sync button; renderer lean-out cleanroom-1.4.4). **87/87 tests.** Campaign verified on the MK.2: performance mode / come-online / crash→amber (task-manager kill) / amber recovery / hold-resync all pass; slow-launch not observable (HWiNFO boots fast). Future changes: 1.6.x.x (owner directive).
+
+**Snapshot (2026-12-19): v1.5.1.1** — polling-rate knob (owner request): the
+inspector's Sensor tab gains "Polling rate" — 0.5/1/2/3 s (default 2 s),
+plugin-wide (one shared VSB read feeds every tile), persisted in global
+settings, live poller restart on change; tick line carries the live rate.
+`RENDERER_VERSION = cleanroom-1.4.4`; 80/80 tests. v1.5.0.1: renderer
+lean-out (graph SVG −40% churn: dead base-stroke path dropped + integer
+pixel coords). v1.5.0.0: version bump after the owner's test campaign (Run
+3/3b + isolated A/B — Cost section + campaign entry below).
+**Deploy status: DEPLOYED + VERIFIED 2026-12-19 23:03Z** — v1.6.0.0 OFFICIAL: sensor `master-gate.mjs` re-deploy (parseMaster `updatedAt` fix) after the 22:55Z desync-fix window; load line present, 6/6 tiles live (HWiNFO UP), zero crash-loops; owner campaign clean ~23:10Z (the dbg marker retains its 'master-gate TEST build + desync fixes' lineage label). Prior
+**Deploy status: DEPLOYED + VERIFIED 2026-12-19 22:09Z** — v1.5.1.0 window
+(backup …-v1.5.0.1-pre-v15100): "global poll rate: none stored - default
+2000ms" + "poller timer started (rate 2000ms)" + tick lines carry
+rate=2000ms; 6/6, zero errors. Prior
+(v1.5.0.1, 2026-12-19 22:04Z): renderer lean-out window: cleanroom-1.4.4
+load line, 6/6, deck-verified identical graphs. Prior
+(v1.5.0.0, 2026-12-19 19:31Z): version-bump window (manifest + package with
+the A/B cleanup): single cleanroom-1.4.3 load line, 6/6, zero errors; pager
+back to one page. Prior
 (v1.4.0.5, 2026-12-19 18:28Z): inspector + manifest + package kill-window;
 browser-drive verified; deck unaffected. Prior
 (v1.4.0.4, 2026-12-19 17:48Z): single cleanroom-1.4.3 load line, 6/6, imgSkips=0,
@@ -106,8 +115,48 @@ median (0.55–0.63), 46.8 MB growing 43→52 MB over the window → ~43% less C
 +16 MB memory.** Numbers now in the repo README Cost table (the old "no A/B
 possible" caveat is replaced). Cleanup: store plugin removed (reference copy in
 the tools dir), test page restored empty + dropped from the page order, ours
-re-enabled. **Version bumped 1.4.0.5 → 1.5.0.0** (manifest + package, deployed
-in the cleanup window; renderer untouched; 78/78).
+re-enabled. **Version bumped 1.4.0.5 → 1.5.0.0** (manifest + package, deployed in the
+cleanup window; renderer untouched; 78/78).
+
+**v1.5.0.1 renderer lean-out (2026-12-19 ~18:00 ET):** owner asked what
+renderer optimizations were available. Benchmarked first (renderTile 9.5–11.6
+µs/tile ≈ 1% of the 2s cycle's CPU — subprocess probes dominate; CPU-side
+renderer work is a dead end), then implemented the two string-churn wins
+(owner GO): (1) the graph's 2px base-stroke path was dead markup — the 3px
+highlight stroke rides the same path and fully covers it — removed (28% of the
+SVG); (2) graph coordinates round to whole pixels (0.5px on the 72px keys —
+invisible on an area chart). Measured: graph goldens 1949–1988 → 1148–1178
+bytes (−40%), paths 3 → 2. Goldens reseeded per the harness protocol (old
+preserved, diff inspected: only the two intended changes); inspector classic
+build regenerated; parity pin updated (cleanroom-1.4.4); 78/78. Deployed
+22:04Z; deck-verified: all six graphs render identically. Expected effect:
+~40% less per-cycle string allocation (the heap high-water driver);
+steady-state WS may settle a few MB lower over hours (churn is inherent to a
+live graph — the build happens every poll no matter what).
+
+**v1.5.1.0 polling-rate knob (2026-12-19 ~18:15 ET):** owner request — users
+choose the sensor poll rate: 0.5/1/2/3 s. Architecture: the VSB read is one
+shared cycle feeding every tile, so the rate is a plugin-wide preference
+(global settings via the SDK's settings API), not per-tile. Inspector: Sensor
+tab "Polling rate" select — options built from TR.POLL_RATES_MS (single
+source of truth), send/reply via the proven populateSensorList client pattern
+(getPollRate/setPollRate), echo-guarded, confirmation-synced. Plugin:
+parsePollRate validates everywhere; a change persists to global settings +
+restarts the poller interval immediately; startup reads the stored rate
+(fire-and-forget, default on failure); the tick line carries the live rate.
+Graph: 73 samples regardless — the TIME window scales (0.5 s ≈ 36 s, 3 s ≈
+3.7 min). Tests: +2 (rate list + parsePollRate validation) → 80/80; classic
+build regenerated (42 exports). Browser drive: select builds 4 options,
+default 2 s shown, user-change path clean. Deployed 22:09Z: startup logs
+prove the load path, tick lines prove the live rate. CPU tradeoff
+(owner-facing): 0.5 s ≈ 4× the cycle rate (~1.4% of one core vs 0.34%);
+3 s ≈ 0.67× (~0.23%).
+**v1.5.1.1 (same evening):** "Sync Sensor Polling Rate" button beside the
+select — re-reads the plugin's live rate (getPollRate) and corrects the
+display (manual recovery for echo-drift, the orientation-select bug class of
+v1.1.0.0); bounded 1.5s flash confirmation ("Synced: X s" / "Sync failed —
+retry"). Inspector-only change; browser-driven (button + click path + bounded
+flash); deployed 22:11Z, zero errors.
 
 **v1.4.0.1 (2026-12-18 ~20:10 ET):** owner reported two Title fields in the gear — the
 extra one is the Stream Deck app's NATIVE action title field (the app adds it to every

@@ -26,7 +26,7 @@
         .hint { font-size: 11px; color: #8a8a8a; margin: 6px 2px; line-height: 1.4; }
         .row { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
         .title-row { display: flex; gap: 6px; align-items: center; }
-        .title-row sdpi-textfield { flex: 1; min-width: 0; }
+        .title-row sdpi-textfield, .title-row sdpi-select { flex: 1; min-width: 0; }
         .title-reset { padding: 4px 9px; font-size: 15px; line-height: 1.2; }
         .version { font-size: 10px; color: #6a6a6a; margin-left: auto; }
         .checkline { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #cfcfcf; margin: 8px 2px; }
@@ -74,6 +74,18 @@
             graph range on this tile — switching saves the old sensor's setup and loads this one's (first
             visit uses sensible defaults: memory in GB, everything else native). The graph plots the
             DISPLAYED value, so graphMax uses the same units (MEM: 32).</div>
+        <div class="divider"></div>
+        <sdpi-item label="Polling rate">
+            <div class="title-row">
+                <sdpi-select id="selPollRate"></sdpi-select>
+                <button type="button" id="btnPollSync" class="pbtn" style="white-space: nowrap;"
+                        title="Re-read the plugin's live polling rate and correct this select">Sync Sensor Polling Rate</button>
+            </div>
+        </sdpi-item>
+        <div class="hint" id="pollRateHint">How often the plugin reads HWiNFO — all sensor tiles share
+            one read, so this is one preference for the whole plugin. Fresher = more CPU; the graph always
+            keeps 73 samples (its time window grows as the rate slows). Applies to every tile immediately
+            and is remembered across restarts.</div>
     </div>
 
     <div class="tab" id="tabLayout">
@@ -336,6 +348,92 @@
             if (positionSel) {
                 positionSel.addEventListener('valuechange', onPositionChoice);
                 positionSel.addEventListener('change', onPositionChoice);
+            }
+
+            // --- poll-rate select (v1.5.1.0) ---------------------------------
+            // Plugin-wide preference (one shared read feeds every tile): the
+            // select sends setPollRate and reads the live value with getPollRate
+            // via the client.get send+reply pattern (the same one
+            // populateSensorList rides). Options come from TR.POLL_RATES_MS —
+            // the same list the plugin validates against (single source of truth).
+            const pollRateSel = $('selPollRate');
+            let lastProgrammaticPollRate = null;   // echo guard for our own select sets
+            let pollRateCurrent = TR.DEFAULT_POLL_RATE_MS || 2000;
+            function fmtRate(ms) {
+                const s = ms / 1000;
+                return (Number.isInteger(s) ? s.toFixed(0) : s.toFixed(1)) + ' s';
+            }
+            function setPollRateSelect(ms, programmatic) {
+                pollRateCurrent = ms;
+                if (programmatic) lastProgrammaticPollRate = String(ms);
+                if (pollRateSel) {
+                    try { pollRateSel.value = String(ms); } catch (e) { /* settles on next render */ }
+                }
+                const hint = $('pollRateHint');
+                if (hint) {
+                    hint.textContent = 'How often the plugin reads HWiNFO — all sensor tiles share one read. ' +
+                        'Currently ' + fmtRate(ms) + ' (default 2 s). Fresher = more CPU; the graph always keeps ' +
+                        '73 samples, so its time window grows as the rate slows. Applies to every tile ' +
+                        'immediately and is remembered across restarts.';
+                }
+            }
+            function buildPollRateOptions() {
+                if (!pollRateSel) return;
+                const rates = TR.POLL_RATES_MS || [500, 1000, 2000, 3000];
+                for (const r of rates) {
+                    const o = document.createElement('option');
+                    o.value = String(r);
+                    o.textContent = fmtRate(r);
+                    pollRateSel.appendChild(o);
+                }
+                setPollRateSelect(pollRateCurrent, true);
+            }
+            function requestPollRate(event, payload, flash) {
+                if (!client || typeof client.get !== 'function') return;
+                client.get('sendToPlugin', 'sendToPropertyInspector',
+                    (m) => m && m.payload && m.payload.event === 'pollRate',
+                    Object.assign({ event: event }, payload || {}))
+                    .then((m) => {
+                        const p = m && m.payload;
+                        if (p && p.event === 'pollRate' && Number.isFinite(p.rateMs)) {
+                            setPollRateSelect(p.rateMs, true);
+                            if (flash) flashPollSync('Synced: ' + fmtRate(p.rateMs));
+                        }
+                    })
+                    .catch(() => {
+                        /* pane closed mid-reply — the next open re-reads */
+                        if (flash) flashPollSync('Sync failed — retry');
+                    });
+            }
+            // Sync button (owner request, v1.5.1.1): re-read the plugin's LIVE
+            // rate and correct this select — the manual recovery for a stale
+            // display (the echo-drift class the orientation select hit in
+            // v1.1.0.0). Bounded 1.5s flash as confirmation.
+            const pollSyncBtn = $('btnPollSync');
+            let pollSyncFlash = null;
+            function flashPollSync(text) {
+                if (!pollSyncBtn) return;
+                clearTimeout(pollSyncFlash);
+                pollSyncBtn.textContent = text;
+                pollSyncFlash = setTimeout(() => {
+                    pollSyncBtn.textContent = 'Sync Sensor Polling Rate';
+                }, 1500);
+            }
+            if (pollSyncBtn) {
+                pollSyncBtn.addEventListener('click', () => {
+                    if (!client || typeof client.get !== 'function') { flashPollSync('No plugin connection'); return; }
+                    requestPollRate('getPollRate', null, true);
+                });
+            }
+            function onPollRateChoice() {
+                if (applying) return;
+                const v = norm(pollRateSel && pollRateSel.value);
+                if (!v || v === lastProgrammaticPollRate) return;   // echo of our own set
+                requestPollRate('setPollRate', { rateMs: Number(v) });
+            }
+            if (pollRateSel) {
+                pollRateSel.addEventListener('valuechange', onPollRateChoice);
+                pollRateSel.addEventListener('change', onPollRateChoice);
             }
 
             function ensureFontOption(v) {
@@ -696,6 +794,7 @@
 
             function init() {
                 $('verLabel').textContent = 'renderer ' + TR.RENDERER_VERSION;
+                buildPollRateOptions();   // v1.5.1.0: options from TR.POLL_RATES_MS + the default shown
                 if (client) {
                     if (client.didReceiveSettings && typeof client.didReceiveSettings.subscribe === 'function') {
                         try { client.didReceiveSettings.subscribe(onSettings); } catch (e) { /* standalone page */ }
@@ -713,6 +812,8 @@
                             { event: 'populateSensorList' })
                             .then(onUiMessage)
                             .catch(() => {});
+                        // v1.5.1.0: read the live poll rate (the select shows it).
+                        requestPollRate('getPollRate');
                     }
                 }
                 applyDraftToControls();
@@ -761,6 +862,14 @@
                     },
                     positionPreset() { return TR.positionPresetFor(draft); },
                     positionSelectValue() { return positionSel ? positionSel.value : null; },
+                    // Poll-rate hooks (v1.5.1.0):
+                    pollRateValue() { return pollRateCurrent; },
+                    pollRateSelectValue() { return pollRateSel ? pollRateSel.value : null; },
+                    pollRateOptionCount() { return pollRateSel ? (pollRateSel.options || []).length : 0; },
+                    pollRateHint() { const h = $('pollRateHint'); return h ? h.textContent : ''; },
+                    // Sync-button hooks (v1.5.1.1):
+                    pollSync() { const b = $('btnPollSync'); if (b) b.click(); },
+                    pollSyncLabel() { const b = $('btnPollSync'); return b ? b.textContent : null; },
                     textfieldValue(id) {
                         const el = $(id);
                         if (!el) return null;

@@ -13,10 +13,11 @@ with a live preview rendered by the production renderer as you tweak.
 Built on the official [@elgato/streamdeck](https://www.npmjs.com/package/@elgato/streamdeck)
 SDK v3. **No network access, ever** — all data is read locally from the registry.
 
-> **Status: ALPHA** (first public push 2026-12-19; **v1.5.0.0** after the owner's
-> test campaign — Run 3/3b retests plus an isolated A/B against the marketplace
-> plugin, see Cost). Sideloaded install only — no marketplace listing. Running
-> daily on the owner's MK.2. Expect rough edges in docs and behavior.
+> **Status: v1.6.0.0** (first public push 2026-12-19; the owner's master-gate
+> test campaign came back clean 2026-12-19 — performance mode, crash→amber,
+> amber recovery, hold-resync all verified on the MK.2; see Cost +
+> PROJECT_STATUS). Sideloaded install only — no marketplace listing. Running
+> daily on the owner's MK.2.
 
 ## Features
 
@@ -29,6 +30,14 @@ SDK v3. **No network access, ever** — all data is read locally from the regist
   plotted in *display* units, with configurable colors and range.
 - **Honest OFFLINE state** — when HWiNFO64 exits or dies, tiles flip to a
   configurable OFFLINE look instead of freezing on stale values.
+- **Master-gate + true performance mode** — pairs with the companion HWiNFO
+  toggle plugin: a master button gates the poller (zero registry reads while the
+  master is off), catches HWiNFO dying or tray-exiting while the master is on
+  (tiles flip OFFLINE + the master tile flips amber), waits out HWiNFO's own
+  launch instead of false-crashing mid-start, and a long-press forces a manual
+  resync. Event-driven throughout — no resident poller.
+- **User-selectable poll rate** — 0.5 / 1 / 2 / 3 s (default 2 s), plugin-wide,
+  from the inspector's Sensor tab, with a one-click sync to re-read the live rate.
 - **Lean by design** — one registry read per poll cycle shared by all tiles, poll
   gated on tile visibility, per-tile image dedupe (a static tile costs zero app
   traffic), 60 s hidden heartbeat, sensor inventory built on demand (no resident
@@ -83,7 +92,8 @@ Select a tile and open its property inspector (gear icon). Four tabs:
 
 - **Sensor** — pick the sensor from the live dropdown. The refresh icon re-reads
   HWiNFO64 on demand. If HWiNFO64 isn't running the list is empty with a hint —
-  it never shows a fake or stale list.
+  it never shows a fake or stale list. Also holds the plugin-wide poll rate
+  (0.5/1/2/3 s) + a sync button that re-reads the live rate.
 - **Layout** — title and value text, sizes, colors, and vertical positions
   (`titleY`/`valueY` are numeric baselines in the 144 px tile space), plus a
   Text-position preset (Centered / Raised / Custom). Titles follow the selected
@@ -116,11 +126,12 @@ per-sensor JSON books (format and title memory — built lazily, corruption-tole
 
 | Piece | Role |
 |---|---|
-| `bin/plugin.js` | SDK action: 2 s VSB poll gated on tile visibility, HWiNFO64 process probe driving the OFFLINE state machine, per-tile image dedupe, bounded SDK awaits, file-based debug log |
-| `bin/tile-render.mjs` | The renderer (`RENDERER_VERSION = cleanroom-1.4.3`): pure functions from settings + sensor record to an SVG data URI. No imports, no state, ~7 µs/tile |
+| `bin/plugin.js` | SDK action: VSB poll gated on tile visibility + master-gate, HWiNFO64 process probe driving the OFFLINE state machine + crash detection, per-tile image dedupe, bounded SDK awaits, file-based debug log |
+| `bin/tile-render.mjs` | The renderer (`RENDERER_VERSION = cleanroom-1.4.4`): pure functions from settings + sensor record to an SVG data URI. No imports, no state, ~7 µs/tile |
+| `bin/master-gate.mjs` | Pure master-gate helpers (poll gating, crash-vs-starting decisions) — no SDK/filesystem side effects, unit-tested |
 | `ui/inspector.html` | Property inspector: sdpi-components UI, live preview, on-demand sensor inventory |
 | `ui/tile-render-classic.js` | **Generated** from the renderer by `scripts/make-inspector-renderer.mjs` (ESM → classic script for the inspector webview). Never hand-edit; a test fails on staleness/drift |
-| `tests/` | 78 tests: unit coverage of formatting/graph/color-scheme/memory logic, golden SVG snapshots (self-seeding), cross-realm parity + staleness gates for the inspector build |
+| `tests/` | 87 tests: unit coverage of formatting/graph/color-scheme/memory logic + master-gate decisions, golden SVG snapshots (self-seeding), cross-realm parity + staleness gates for the inspector build |
 
 The inspector's sensor dropdown speaks the sdpi-components datasource protocol:
 the plugin answers `sendToPlugin {event: 'populateSensorList'}` with
@@ -131,7 +142,7 @@ registry.
 ## Development
 
 ```
-node --test tests/tile-render.test.mjs tests/inspector-renderer.test.mjs
+node --test tests/tile-render.test.mjs tests/inspector-renderer.test.mjs tests/master-gate.test.mjs
 node scripts/make-inspector-renderer.mjs   # REQUIRED after any renderer change
 node --check bin/plugin.js                 # syntax gate
 ```
