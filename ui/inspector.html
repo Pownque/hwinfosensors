@@ -25,6 +25,9 @@
         .divider { height: 1px; background-color: #565656; margin: 10px 0; }
         .hint { font-size: 11px; color: #8a8a8a; margin: 6px 2px; line-height: 1.4; }
         .row { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+        .title-row { display: flex; gap: 6px; align-items: center; }
+        .title-row sdpi-textfield { flex: 1; min-width: 0; }
+        .title-reset { padding: 4px 9px; font-size: 15px; line-height: 1.2; }
         .version { font-size: 10px; color: #6a6a6a; margin-left: auto; }
         .checkline { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #cfcfcf; margin: 8px 2px; }
     </style>
@@ -86,10 +89,15 @@
             sliders below; hand edits switch to Custom.</div>
         <div class="divider"></div>
         <sdpi-item label="Title">
-            <sdpi-textfield id="tTitle" placeholder="MEM"></sdpi-textfield>
-            <div class="hint">Title follows the sensor: switching sensors loads this tile's saved
-                title for that sensor — first visit uses the family preset (Temp / MEM / VRAM / CPU /
-                GPU). Hand edits are remembered per sensor, never lost.</div>
+            <div class="title-row">
+                <sdpi-textfield id="tTitle"></sdpi-textfield>
+                <button type="button" id="btnTitleReset" class="pbtn title-reset"
+                        title="Reset to this sensor's default title (Temp / MEM / VRAM / CPU / GPU ...)">&#8634;</button>
+            </div>
+            <div class="hint">Title follows the sensor: the grey suggestion is this sensor's default
+                (Temp / MEM / VRAM / CPU / GPU ...). Switching sensors loads this tile's saved title
+                for that sensor — first visit uses the family preset. Hand edits are remembered per
+                sensor, never lost. &#8634; restores the sensor's default title in one click.</div>
         </sdpi-item>
         <sdpi-item label="Title Size">
             <sdpi-range id="rTitleSize" min="14" max="60" step="1" showlabels></sdpi-range>
@@ -381,6 +389,24 @@
                     if (inner.value !== s) inner.value = s;
                 } catch (e) { /* component internals differ — property set stands */ }
             }
+            // v1.4.0.5 (owner Run 3b item 3): the Title field's grey suggestion
+            // is the CURRENT sensor's family preset — it used to be a hardcoded
+            // "MEM" on every tile ("when the field is empty ... it should say
+            // CPU for the CPU tile"). Property + attribute + the shadow input
+            // (the sdpi-textfield shadow-DOM pattern from v1.2.0.2).
+            function syncTitlePlaceholder() {
+                const el = els.title;
+                if (!el) return;
+                const ph = TR.presetTitleFor(draft.sensor) || '';
+                // NOTE: do NOT set el.placeholder as a property — the vendored
+                // sdpi-textfield's placeholder setter throws internally
+                // (hasChanged/.equals — caught by the v1.4.0.5 browser drive).
+                // The attribute + the shadow input are what render the hint.
+                try { el.setAttribute('placeholder', ph); } catch (e) { /* component internals */ }
+                const inner = el.shadowRoot && el.shadowRoot.querySelector('input, textarea');
+                if (inner) inner.placeholder = ph;
+            }
+
             function applyDraftToControls() {
                 applying = true;
                 try {
@@ -391,6 +417,7 @@
                         el.value = draft[settingKey];
                         if (TEXTFIELD_KEYS.has(elKey)) syncComponentInput(el, draft[settingKey]);
                     }
+                    syncTitlePlaceholder();
                     els.graphEnabled.checked = draft.graphEnabled === '1' || draft.graphEnabled === true;
                     if (schemeSel) {
                         lastProgrammaticScheme = draft.colorScheme || 'auto';
@@ -516,6 +543,9 @@
                         formatApplied = true;
                     }
                     lastSensorDraft = newSensor;
+                    // v1.4.0.5: the placeholder follows the sensor even when no format
+                    // patch applies (switching to NO SENSOR skips applyDraftToControls).
+                    syncTitlePlaceholder();
                     // Auto scheme follows the newly picked sensor (v1.2.0.0)
                     schemeApplied = draft.colorScheme === 'auto' && autoApplySchemeForCurrentSensor();
                 } else if (key === 'title') {
@@ -590,6 +620,24 @@
                 const base = sessionSnapshot || {};
                 draft = TR.normalizeSettings(base);
                 lastSensorDraft = draft.sensor || '';
+                applyDraftToControls();
+                renderPreview();
+                persist();
+            });
+
+            // v1.4.0.5 (owner Run 3b): the ↺ beside the Title field restores
+            // the CURRENT sensor's family-preset title (Temp / MEM / VRAM /
+            // CPU / GPU ...) in one click. It banks under the current sensor
+            // exactly like a hand edit (v1.4.0.0 rule), so the restored default
+            // survives sensor switches. No sensor picked => no-op.
+            $('btnTitleReset').addEventListener('click', () => {
+                const preset = TR.presetTitleFor(draft.sensor) || '';
+                if (!preset) return;
+                draft.title = preset;
+                if (draft.sensor) {
+                    draft.titleMap = TR.stringifyTitleMap(
+                        TR.saveTitleUnder(TR.parseTitleMap(draft.titleMap), draft.sensor, draft.title));
+                }
                 applyDraftToControls();
                 renderPreview();
                 persist();
@@ -695,6 +743,15 @@
                     formatBook() { return TR.parseFormatMap(draft.formatMap); },
                     titleBook() { return TR.parseTitleMap(draft.titleMap); },
                     presetTitle(label) { return TR.presetTitleFor(label); },
+                    // v1.4.0.5 hooks (owner Run 3b): placeholder + reset-button paths:
+                    titlePlaceholder() {
+                        const el = els.title;
+                        if (!el) return null;
+                        const inner = el.shadowRoot && el.shadowRoot.querySelector('input, textarea');
+                        return inner ? inner.placeholder
+                            : (el.placeholder || el.getAttribute('placeholder') || '');
+                    },
+                    resetTitle() { const b = $('btnTitleReset'); if (b) b.click(); },
                     // Position-preset hooks (v1.3.0.0; same path the select runs):
                     setPositionPreset(v) {
                         const patch = TR.applyPositionPreset(norm(v));

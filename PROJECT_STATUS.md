@@ -1,19 +1,23 @@
 # PROJECT_STATUS — HWiNFO Sensor Tiles (Stream Deck)
 
-**Snapshot (2026-12-19): v1.4.0.4** — long value strings auto-fit the tile
-(owner Run 3 item 3: 3-decimal values like "51.400°C" overflowed at 38 px —
-the value font now shrinks just enough to fit; tuned baselines and short
-values untouched). v1.4.0.3: size units AND percent get a separating space;
+**Snapshot (2026-12-19): v1.4.0.5** — inspector title field fixed (owner Run 3b
+item 3): the grey suggestion is now the CURRENT sensor's family preset (it was a
+hardcoded "MEM" on every tile) + a ↺ reset button restores the sensor's default
+title in one click (banks like a hand edit). v1.4.0.4: long value strings
+auto-fit the tile; v1.4.0.3: size units AND percent get a separating space;
 °C stays glued (degree = pseudo-space). v1.4.0.1 removed
 the native Stream Deck Title field (`UserTitleEnabled: false` + State
 `ShowTitle: false`).
 `RENDERER_VERSION = cleanroom-1.4.3`; 78/78 tests.
-**Deploy status: DEPLOYED + VERIFIED 2026-12-19 17:48Z** — kill-window (4 files:
-renderer + classic build + manifest + package; backup …-v1.4.0.3-pre-v14004-
-20261219): single cleanroom-1.4.3 load line, 6/6, imgSkips=0, zero errors; deck
-capture confirms the CPU (Tctl/Tdie) tile titled "Temp" (Run 2 artifact fixed via
-guarded profile surgery), "74 %"/"85 %"/"16 %" spaced, "71°C"/"63°C" glued,
-MEM "28.2 GB" spaced, no OFFLINE/ERROR. Prior
+**Deploy status: DEPLOYED + VERIFIED 2026-12-19 18:28Z** — kill-window (3 files:
+inspector + manifest + package; backup …-v1.4.0.4-pre-v14005-20261219): single
+cleanroom-1.4.3 load line, 6/6, imgSkips=0, zero errors; browser-drive verified
+(5/5 sensor placeholders CPU/Temp/MEM/VRAM/GPU; reset banks/restores/no-ops
+without a sensor; manual-title banking intact). Prior
+(v1.4.0.4, 2026-12-19 17:48Z): single cleanroom-1.4.3 load line, 6/6, imgSkips=0,
+zero errors; deck capture confirms the CPU (Tctl/Tdie) tile titled "Temp" (Run 2
+artifact fixed via guarded profile surgery), "74 %"/"85 %"/"16 %" spaced,
+"71°C"/"63°C" glued, MEM "28.2 GB" spaced, no OFFLINE/ERROR. Prior
 (v1.4.0.3, 2026-12-19 08:16Z): single cleanroom-1.4.2 load line, 6/6, imgSkips=0,
 zero errors; deck capture confirms VRAM "78 %" / GPU "1 %" / CPU "5 %" spaced,
 "47°C"/"57°C" glued, MEM "28.6 GB" spaced, no OFFLINE/ERROR. Prior
@@ -70,6 +74,23 @@ out of repo — PI send-gate dropped the angled→flat switch-back, pitfalls #16
 the CPU (Tctl/Tdie) tile's "MEM" Run 2 artifact retitled "Temp" via guarded
 profile surgery (slot 3,1; titleMap was empty — plain title field). Deployed
 17:48Z; deck-verified; pushed.
+
+**v1.4.0.5 (2026-12-19 ~13:30 ET):** owner Run 3b: items 1-2 (orientation
+round-trip, 3-decimal fit) CONFIRMED fixed; item 3 follow-up — the "Temp"
+retitle worked, but the Title field's grey suggestion was a hardcoded "MEM" on
+every tile (inspector HTML `placeholder="MEM"`), so clearing a CPU tile's title
+suggested "MEM" instead of "CPU"/"Temp". Fix: `syncTitlePlaceholder()` — the
+suggestion is now `presetTitleFor(current sensor)`, synced from
+`applyDraftToControls` + the sensor branch (the no-sensor path skips the full
+control sync). Plus the owner's recommendation: a ↺ reset button beside the
+Title field restores the sensor's family-preset title in one click, banking
+under the current sensor exactly like a hand edit (v1.4.0.0 rule). Browser-drive
+verified end-to-end (5/5 placeholders; reset banks/restores/no-op-without-sensor;
+manual banking intact; reset overrides a hand title). NOTE: the vendored
+sdpi-textfield's placeholder PROPERTY setter throws internally (hasChanged/.equals)
+— the sync uses the attribute + the shadow input (pitfalls #17). Deployed
+18:28Z; inspector + manifest + package only (renderer untouched —
+cleanroom-1.4.3 stays).
 
 **v1.4.0.1 (2026-12-18 ~20:10 ET):** owner reported two Title fields in the gear — the
 extra one is the Stream Deck app's NATIVE action title field (the app adds it to every
