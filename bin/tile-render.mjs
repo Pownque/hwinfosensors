@@ -31,7 +31,7 @@
 // No SDK / no child_process here: pure functions, unit-testable in isolation
 // (tests/tile-render.test.mjs — run `node --test tests/` from the plugin dir).
 
-export const RENDERER_VERSION = 'cleanroom-1.4.1';
+export const RENDERER_VERSION = 'cleanroom-1.4.2';
 export const TILE = 144;
 export const GRAPH_SAMPLES = 73; // ~2.4 min of history at the 2 s poll cadence
 
@@ -505,11 +505,12 @@ export function unitFromFormatted(formatted) {
   return i >= 0 ? s.slice(i + 1).trim() : '';
 }
 
-// Size-unit separator (owner 2026-12-19: "units aren't slammed up against the
-// final number"): a space goes between the value and KB/MB/GB/TB/PB units
-// (and the i-variants). % and °C stay glued — conventional typography, and
-// the owner's other tiles already read clean that way.
-const SIZE_UNIT_RE = /^(?:K|M|G|T|P)(?:i?)B$/i;
+// Spaced-unit separator: a space goes between the value and size units
+// (KB/MB/GB/TB/PB + i-variants) AND percent (owner 2026-12-19: "units aren't
+// slammed up against the final number"; then: percent units get the same space
+// "just like we did with our memory"). °C stays glued — the degree symbol adds
+// the pseudo-space (owner's words, 2026-12-19).
+const SPACED_UNIT_RE = /^(?:(?:K|M|G|T|P)(?:i?)B|%)$/i;
 
 // Fractional digits: the no-divisor path TRUNCATES the raw fraction (keeps
 // integer sensor reads clean), then PADS to the requested width so the
@@ -540,7 +541,7 @@ export function formatValue(settings, formatted, raw) {
   const decimals = clampInt(settings.decimals, 0, 0, 3); // knob capped at 3 (owner Run 2: no use case past thousandths)
   const divisor = toFloat(settings.divisor, 1);
   const unit = String(settings.unit ?? '').trim() || unitFromFormatted(formatted);
-  const unitSep = SIZE_UNIT_RE.test(unit) ? ' ' : '';
+  const unitSep = SPACED_UNIT_RE.test(unit) ? ' ' : '';
   const rawStr = String(raw ?? '').trim();
   const rn = Number(rawStr.replace(/,/g, ''));
   const numeric = rawStr !== '' && Number.isFinite(rn);

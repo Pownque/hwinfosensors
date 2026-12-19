@@ -144,7 +144,7 @@ test('formatValue: GB path divides, ROUNDS, appends unit override', () => {
 
 test('formatValue: no-divisor path truncates the raw fraction', () => {
   const f = formatValue(S({ decimals: '1' }), '44.46 %', '44.46');
-  assert.equal(f.display, '44.4%');
+  assert.equal(f.display, '44.4 %');
   assert.equal(f.graphValue, 44.46);
 });
 
@@ -177,13 +177,15 @@ test('formatValue: unit override beats the formatted token; auto otherwise', () 
   assert.equal(auto.display, '29555 MB');
 });
 
-// v1.4.0.2 (owner 2026-12-19): size units get a separating space — "29.0 GB",
-// not "29.0GB". % and °C stay glued (conventional typography).
-test('formatValue: space before size units only (owner 2026-12-19)', () => {
+// v1.4.0.3 (owner 2026-12-19): size units AND percent get a separating space —
+// "29.0 GB" / "47 %". °C stays glued — the degree symbol adds the pseudo-space
+// (owner's words).
+test('formatValue: space before size units and %, °C stays glued (owner 2026-12-19)', () => {
   assert.equal(formatValue(MEM, '29,555 MB', '29555').display, '28.9 GB');
   assert.equal(formatValue(S({ unit: 'GiB' }), '29,555 MB', '29555').display, '29555 GiB');
   assert.equal(formatValue(S({ decimals: '2' }), '29555 MB', '29555').display, '29555.00 MB');
-  assert.equal(formatValue(S({ unit: '%' }), '47', '47').display, '47%');
+  assert.equal(formatValue(S({ unit: '%' }), '47', '47').display, '47 %');
+  assert.equal(formatValue(S(), '47 %', '47').display, '47 %'); // auto unit from the formatted string (the owner's % tiles)
   assert.equal(formatValue(S({ unit: '°C' }), '54', '54').display, '54°C');
 });
 
@@ -668,7 +670,7 @@ test('switch round-trip: MEM GB package survives a detour through a % sensor', (
   assert.equal(draft.decimals, '0'); assert.equal(draft.graphMax, '100');
   // ...and the live sample formats sanely (the old bug: "0.0GB")
   const f = formatValue(draft, '19.7 %', '19.7');
-  assert.equal(f.display, '19%');
+  assert.equal(f.display, '19 %');
   // --- switch back: the saved GB package returns ---
   draft.formatMap = stringifyFormatMap(saveFormatUnder(parseFormatMap(draft.formatMap), 'Total CPU Usage', draft));
   Object.assign(draft, formatPatchFor(parseFormatMap(draft.formatMap), 'Physical Memory Used'));
