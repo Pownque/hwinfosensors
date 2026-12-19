@@ -15,7 +15,7 @@ import {
   defaultSettings, settingsFromSettingsPush, baselineY, repairDegree,
   parseVsbOutput, findSensor,
   isBooleanSensor, unitFromFormatted, formatValue, GraphBuffer,
-  renderTile, renderOffline, valueTextOf, decodeDataUri,
+  renderTile, renderOffline, valueTextOf, decodeDataUri, fitValueSize,
   COLOR_SCHEMES, classifySensor, parseCpuVendor, parseGpuVendors,
   schemePatch, applyScheme, normalizeSettings,
   FORMAT_KEYS, formatDefaultsFor, parseFormatMap, stringifyFormatMap,
@@ -187,6 +187,32 @@ test('formatValue: space before size units and %, °C stays glued (owner 2026-12
   assert.equal(formatValue(S({ unit: '%' }), '47', '47').display, '47 %');
   assert.equal(formatValue(S(), '47 %', '47').display, '47 %'); // auto unit from the formatted string (the owner's % tiles)
   assert.equal(formatValue(S({ unit: '°C' }), '54', '54').display, '54°C');
+});
+
+// v1.4.0.4 (owner Run 3 item 3, 2026-12-19): 3-decimal values ("51.400°C")
+// overflow the tile at 38 px — the value font auto-fits; short strings and the
+// tuned baseline are untouched.
+test('fitValueSize: long values shrink to fit, short values untouched (owner Run 3)', () => {
+  assert.equal(fitValueSize('47 %', 38), 38);          // short: no shrink
+  assert.equal(fitValueSize('51.400°C', 38), 29.5);    // 8 chars: 8*0.55*38=167.2 > 132 -> 38*132/167.2 = 29.98 -> 29.5
+  assert.ok(fitValueSize('51.400°C', 38) >= 38 * 0.55);
+  assert.equal(fitValueSize('12345678901234567890', 38), 38 * 0.55); // floor
+  const long = '51.400°C';
+  const fitted = fitValueSize(long, 38);
+  assert.ok(long.length * 0.55 * fitted <= TILE - 12, 'fitted width must fit the tile');
+});
+
+test('renderTile: long value shrinks in place, baseline from the original size', () => {
+  const s = S({ valueSize: '38', valueY: '81' });
+  const svg = decodeDataUri(renderTile(s, '51.400°C', null));
+  assert.ok(svg.includes('font-size="29.5"'), 'value font shrunk to fit');
+  assert.ok(svg.includes('51.400°C'), 'text intact');
+  // baseline still computed from the ORIGINAL size (owner's tuned position)
+  const yAt38 = baselineY('38', '81');
+  assert.ok(svg.includes(`y="${yAt38}"`), 'baseline unchanged');
+  // short value: nothing changes
+  const svgShort = decodeDataUri(renderTile(S({ valueSize: '38', valueY: '81' }), '47 %', null));
+  assert.ok(svgShort.includes('font-size="38"'), 'short value keeps its size');
 });
 
 test('formatValue: boolean sensors pass through, graph 0/100', () => {

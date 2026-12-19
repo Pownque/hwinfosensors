@@ -36,7 +36,7 @@
 // No SDK / no child_process here: pure functions, unit-testable in isolation
 // (tests/tile-render.test.mjs — run `node --test tests/` from the plugin dir).
 
-const RENDERER_VERSION = 'cleanroom-1.4.2';
+const RENDERER_VERSION = 'cleanroom-1.4.3';
 const TILE = 144;
 const GRAPH_SAMPLES = 73; // ~2.4 min of history at the 2 s poll cadence
 
@@ -616,6 +616,22 @@ function decodeDataUri(uri) {
   return i < 0 ? '' : decodeURIComponent(s.slice(i + 1));
 }
 
+// Owner Run 3 (2026-12-19): long value strings (3 decimals + unit, e.g.
+// "51.400°C", or the NO SENSOR marker) overflow the 144 px tile at the set
+// font size. Shrink the VALUE font just enough to fit: ~0.55 em/char estimate,
+// 0.5 px steps, floor at 55% of the set size (past that the text is less
+// readable than clipped). The baseline is computed from the ORIGINAL size —
+// the owner's tuned valueY never moves.
+const VALUE_CHAR_EM = 0.55;
+const VALUE_FIT_FLOOR = 0.55;
+function fitValueSize(text, size) {
+  const avail = TILE - 12; // 6 px breathing room per side
+  const est = String(text ?? '').length * VALUE_CHAR_EM * size;
+  if (!(est > avail) || est <= 0) return size;
+  const scaled = size * (avail / est);
+  return Math.max(size * VALUE_FIT_FLOOR, Math.floor(scaled * 2) / 2);
+}
+
 function textBlock(x, y, size, weight, family, fill, content) {
   return `<text x="${x}" y="${y}" font-family="${esc(family)}" font-size="${size}" ` +
     `font-weight="${esc(weight)}" fill="${esc(fill)}" text-anchor="middle">${esc(content)}</text>`;
@@ -653,7 +669,7 @@ function renderTile(settings, valueText, graph) {
     svg += graphPaths(fractions, s.graphColor, s.graphHighlightColor);
   }
   svg += textBlock(TILE / 2, titleY, toFloat(s.titleSize, 26), s.fontWeight, s.font, s.titleColor, s.title);
-  svg += textBlock(TILE / 2, valueY, toFloat(s.valueSize, 38), s.fontWeight, s.font, s.valueColor, valueText);
+  svg += textBlock(TILE / 2, valueY, fitValueSize(valueText, toFloat(s.valueSize, 38)), s.fontWeight, s.font, s.valueColor, valueText);
   svg += '</svg>';
   return dataUri(svg);
 }
@@ -722,6 +738,7 @@ function valueTextOf(rec) {
     formatValue,
     GraphBuffer,
     decodeDataUri,
+    fitValueSize,
     renderTile,
     renderOffline,
     valueTextOf

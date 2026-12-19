@@ -1,16 +1,22 @@
 # PROJECT_STATUS — HWiNFO Sensor Tiles (Stream Deck)
 
-**Snapshot (2026-12-19): v1.4.0.3** — size units AND percent get a separating space
-("28.0 GB" / "78 %"); °C stays glued — the degree symbol adds the pseudo-space
-(owner 2026-12-19). v1.4.0.1 removed
+**Snapshot (2026-12-19): v1.4.0.4** — long value strings auto-fit the tile
+(owner Run 3 item 3: 3-decimal values like "51.400°C" overflowed at 38 px —
+the value font now shrinks just enough to fit; tuned baselines and short
+values untouched). v1.4.0.3: size units AND percent get a separating space;
+°C stays glued (degree = pseudo-space). v1.4.0.1 removed
 the native Stream Deck Title field (`UserTitleEnabled: false` + State
 `ShowTitle: false`).
-`RENDERER_VERSION = cleanroom-1.4.2`; 76/76 tests.
-**Deploy status: DEPLOYED + VERIFIED 2026-12-19 08:16Z** — kill-window (4 files:
-renderer + classic build + manifest + package; backup …-v1.4.0.2-pre-v14003-
-20261219): single cleanroom-1.4.2 load line, 6/6, imgSkips=0, zero errors; deck
-capture confirms VRAM "78 %" / GPU "1 %" / CPU "5 %" spaced, "47°C"/"57°C" glued,
-MEM "28.6 GB" spaced, no OFFLINE/ERROR. Prior
+`RENDERER_VERSION = cleanroom-1.4.3`; 78/78 tests.
+**Deploy status: DEPLOYED + VERIFIED 2026-12-19 17:48Z** — kill-window (4 files:
+renderer + classic build + manifest + package; backup …-v1.4.0.3-pre-v14004-
+20261219): single cleanroom-1.4.3 load line, 6/6, imgSkips=0, zero errors; deck
+capture confirms the CPU (Tctl/Tdie) tile titled "Temp" (Run 2 artifact fixed via
+guarded profile surgery), "74 %"/"85 %"/"16 %" spaced, "71°C"/"63°C" glued,
+MEM "28.2 GB" spaced, no OFFLINE/ERROR. Prior
+(v1.4.0.3, 2026-12-19 08:16Z): single cleanroom-1.4.2 load line, 6/6, imgSkips=0,
+zero errors; deck capture confirms VRAM "78 %" / GPU "1 %" / CPU "5 %" spaced,
+"47°C"/"57°C" glued, MEM "28.6 GB" spaced, no OFFLINE/ERROR. Prior
 (v1.4.0.1, 2026-12-18 20:09Z): manifest-only kill-window deploy:
 backup `backup-installed-hwinfosensors-v1.4.0.0-pre-v14001-20261218` → kill (count 0) →
 copy manifest.json + package.json → restart. Post-restart: single cleanroom-1.4.0 load
@@ -50,6 +56,20 @@ covered — the owner's % tiles (VRAM/GPU/CPU) take the AUTO path (settings.unit
 Deployed 08:16Z (kill-window — first attempt's git-bash `taskkill //F` failed and the
 tasklist count check read a false 0; redone via PowerShell Stop-Process/Get-Process,
 skill pitfall #15); backup …-v1.4.0.2-pre-v14003-20261219. Pushed: HEAD ba94504.
+
+**v1.4.0.4 (2026-12-19 ~12:50 ET):** owner Run 3 item 3: "Except when we're using
+three decimals, it will push the digits off to the left of the screen. So with the
+three decimals used, we should maybe bump the text scale down a little bit so that
+all the numerical values still fit on the screen." New `fitValueSize` in the
+renderer: long value strings shrink the VALUE font just enough to fit (~0.55 em/char
+estimate, 0.5 px steps, floor 55% of the set size); the baseline comes from the
+ORIGINAL size (tuned valueY never moves); short strings untouched. Bonus: the
+NO SENSOR marker now fits instead of clipping (its golden reseeded at 26.5 px).
+78/78 tests (+2). Same kill-window deploy: the toggle orientation fix (v1.1.0.1,
+out of repo — PI send-gate dropped the angled→flat switch-back, pitfalls #16) and
+the CPU (Tctl/Tdie) tile's "MEM" Run 2 artifact retitled "Temp" via guarded
+profile surgery (slot 3,1; titleMap was empty — plain title field). Deployed
+17:48Z; deck-verified; pushed.
 
 **v1.4.0.1 (2026-12-18 ~20:10 ET):** owner reported two Title fields in the gear — the
 extra one is the Stream Deck app's NATIVE action title field (the app adds it to every

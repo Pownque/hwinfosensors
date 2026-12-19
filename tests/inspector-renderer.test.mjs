@@ -63,7 +63,7 @@ test('classic build exposes the same export surface as the ESM module', () => {
 
 test('classic build reports the same renderer version', () => {
   assert.equal(classic.RENDERER_VERSION, esm.RENDERER_VERSION);
-  assert.equal(classic.RENDERER_VERSION, 'cleanroom-1.4.2');
+  assert.equal(classic.RENDERER_VERSION, 'cleanroom-1.4.3');
 });
 
 for (const kind of ['mem', 'default', 'nograph']) {

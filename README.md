@@ -118,7 +118,7 @@ per-sensor JSON books (format and title memory — built lazily, corruption-tole
 | `bin/tile-render.mjs` | The renderer (`RENDERER_VERSION = cleanroom-1.4.1`): pure functions from settings + sensor record to an SVG data URI. No imports, no state, ~7 µs/tile |
 | `ui/inspector.html` | Property inspector: sdpi-components UI, live preview, on-demand sensor inventory |
 | `ui/tile-render-classic.js` | **Generated** from the renderer by `scripts/make-inspector-renderer.mjs` (ESM → classic script for the inspector webview). Never hand-edit; a test fails on staleness/drift |
-| `tests/` | 76 tests: unit coverage of formatting/graph/color-scheme/memory logic, golden SVG snapshots (self-seeding), cross-realm parity + staleness gates for the inspector build |
+| `tests/` | 78 tests: unit coverage of formatting/graph/color-scheme/memory logic, golden SVG snapshots (self-seeding), cross-realm parity + staleness gates for the inspector build |
 
 The inspector's sensor dropdown speaks the sdpi-components datasource protocol:
 the plugin answers `sendToPlugin {event: 'populateSensorList'}` with
