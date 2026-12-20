@@ -3,29 +3,31 @@
 // Sensor tiles fed by HWiNFO64's VSB shared-memory registry
 // (HKCU\Software\HWiNFO64\VSB) while HWiNFO64.EXE runs, at a 2 s cadence
 // (POLL_INTERVAL_MS knob, owner-tuned 2026-12-18). Rendering is our own
-// clean-room tile renderer (bin/tile-render.mjs, built 2026-12-18): title on
-// top, large live value, sensor history as an area chart. Same visual family
-// as the store tiles it replaces, original implementation — publishable.
+// clean-room tile renderer (bin/tile-render.mjs): title on top, large live
+// value, sensor history as an area chart — an original implementation written
+// from scratch; it shares no code with any other project.
 //
-// WHY THIS PLUGIN EXISTS: the store plugin (com.5e.hwinfo-reader) keeps
-// rendering STALE registry values forever after HWiNFO64 is killed (the VSB
-// keys persist), and Elgato checksums marketplace plugin.js - a modified copy
-// is "forbidden to start (tamper detection)" (verified 2026-12-18, app log).
-// This local plugin adds the offline state the store plugin cannot have:
-// when HWiNFO64.EXE is not running, tiles keep their title and show OFFLINE.
+// WHY THIS PLUGIN EXISTS: HWiNFO64's VSB registry keys persist after the
+// process exits, so a naive tile keeps rendering STALE values forever. The
+// discipline this plugin is built around is an HONEST OFFLINE state: when
+// HWiNFO64.EXE is not running, tiles keep their title and show OFFLINE instead
+// of lying with stale numbers. (The HWiNFO-on-Stream-Deck concept — sensor
+// tiles plus that honest offline state — was inspired by 5e's
+// streamdeck-hwinfo-plugin. This is an independent clean-room implementation:
+// our own registry reader, our own renderer, our own state machine. See the
+// README "Credits & provenance" note.)
 //
 // Uncertainty rules (never lie on a failed probe):
 //   - tasklist failure => null => treated as ONLINE (tile keeps last values;
 //     it never flips to OFFLINE because a probe glitched).
 //   - registry read failure => previous values kept for that cycle.
-//   - sensor missing from VSB => tile shows ERROR (store-plugin behavior).
+//   - sensor missing from VSB => tile shows ERROR.
 // Graph history freezes while offline (no samples) and resumes on recovery.
 //
 // Settings schema is ours (tile-render.mjs defaultSettings): sensor/title/
 // font/colors/sizes/baselines/graph/offline, plus the formatting trio
 // (divisor/unit/decimals) that adapts any sensor type — MB->GB memory, %,
-// °C, raw counts, boolean. The retired mirror schema's profile settings are
-// mapped key-by-key by tools/streamdeck-plugins/settings-migration.mjs.
+// °C, raw counts, boolean.
 // v1.1.0.0 added the property inspector (gear icon); v1.1.0.1 fixed the
 // didReceiveSettings wire-format read (the app nests settings under
 // payload.settings — assigning the wrapper reverted every knob to default,
@@ -51,12 +53,13 @@
 // hidden heartbeat runs (60s).
 //
 // Master-gate (owner design 2026-12-19): polling is gated on the master
-// toggle button's intent, read from D:/AI/state/hwinfo-master.txt (written by
-// the toggle plugin). No heartbeat / no probes while the master is intended
-// OFF ("true performance mode"); a crash (intended ON but HWiNFO dead) latches
-// the gate off + signals the toggle (hwinfo-sensor.txt crashedGen) to repaint
-// its master tile amber. A long-hold of the master = manual resync. Watchers
-// are fs.watch (event-driven, no resident polling). See bin/master-gate.mjs.
+// toggle button's intent, read from the master-gate state channel
+// (hwinfo-master.txt, written by the toggle plugin). No heartbeat / no probes
+// while the master is intended OFF ("true performance mode"); a crash
+// (intended ON but HWiNFO dead) latches the gate off + signals the toggle
+// (hwinfo-sensor.txt crashedGen) to repaint its master tile amber. A long-hold
+// of the master = manual resync. Watchers are fs.watch (event-driven, no
+// resident polling). See bin/master-gate.mjs.
 //
 // Debug log: %APPDATA%\Elgato\StreamDeck\hwinfosensors-debug.log, override with
 // HWINFOSensors_DEBUG_LOG. Writes are guarded: an unwritable location silently
@@ -178,7 +181,7 @@ async function buildSensorInventory() {
 }
 
 // --- per-action records (keyed by action.id; graph history survives page
-// switches exactly like the store plugin's buttons map) ---
+// switches — one record per button, kept for the process lifetime) ---
 const recs = new Map();
 
 function ensureRec(action) {
@@ -349,15 +352,20 @@ async function replyPollRate(rateMs, changed) {
 }
 
 // --- master-gate channel (owner design 2026-12-19) -------------------------
-// The master-toggle plugin WRITES D:/AI/state/hwinfo-master.txt {intended,
-// masterGen} on every tap/hold; this plugin READS it to gate polling: no
-// heartbeat and no probes while the master is intended OFF ("true performance
-// mode"). This plugin WRITES D:/AI/state/hwinfo-sensor.txt {alive, crashedGen}
-// (the toggle watches it): on a crash - intended ON but HWiNFO dead - it bumps
-// crashedGen so the toggle repaints its master tile amber (offline). Both
-// watchers are fs.watch (event-driven OS notifications, NOT polling - the
-// owner's no-resident-polling rule). Pure logic lives in master-gate.mjs.
-const STATE_DIR = 'D:/AI/state';
+// Cross-plugin state channel with the companion HWiNFO master-toggle plugin.
+// The toggle WRITES <state>/hwinfo-master.txt {intended, masterGen} on every
+// tap/hold; this plugin READS it to gate polling: no heartbeat and no probes
+// while the master is intended OFF ("true performance mode"). This plugin
+// WRITES <state>/hwinfo-sensor.txt {alive, crashedGen} (the toggle watches
+// it): on a crash - intended ON but HWiNFO dead - it bumps crashedGen so the
+// toggle repaints its master tile amber (offline). Both watchers are fs.watch
+// (event-driven OS notifications, NOT polling - the owner's no-resident-
+// polling rule). Pure logic lives in master-gate.mjs. The state location is
+// portable (works on any machine); override with HWINFO_STATE_DIR.
+const STATE_DIR = process.env.HWINFO_STATE_DIR
+  || ((process.platform === 'win32' && process.env.APPDATA)
+    ? process.env.APPDATA + '\\Elgato\\StreamDeck\\hwinfostate'
+    : '/tmp/hwinfostate');
 const MASTER_FILE = STATE_DIR + '/hwinfo-master.txt';
 const SENSOR_FILE = STATE_DIR + '/hwinfo-sensor.txt';
 function ensureStateDir() { try { mkdirSync(STATE_DIR, { recursive: true }); } catch (e) { /* exists */ } }

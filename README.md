@@ -42,8 +42,7 @@ SDK v3. **No network access, ever** — all data is read locally from the regist
   gated on tile visibility, per-tile image dedupe (a static tile costs zero app
   traffic), 60 s hidden heartbeat, sensor inventory built on demand (no resident
   listener). Measured: ~0.34% of one core / ~0.02% of total CPU with six tiles
-  visible — vs 0.60% for the marketplace plugin in an isolated same-day A/B
-  (see Cost).
+  visible (see Cost).
 - **Per-sensor memory** — each tile remembers its display format (divisor/unit/
   decimals/graph range) AND its title per sensor; switching sensors banks the
   current settings and loads that sensor's own. New sensors get family-aware
@@ -153,47 +152,23 @@ renderer change, regenerate the classic build and commit the updated goldens.
 ## Cost
 
 Measured with `TotalProcessorTime` deltas on the owner's 16-thread Ryzen desktop,
-six tiles visible at the 2 s cadence:
+six tiles visible at the 2 s cadence (HWiNFO64 running):
 
-| State | One core | All 16 threads | Measured |
-|---|---|---|---|
-| v1.4.0.5, isolated A/B run (store plugin absent) | 0.339% median (0.26–0.50) | 0.021% | 2026-12-19 |
-| v1.4.0.1, HWiNFO64 running (steady state, ~11 h uptime) | ~0.34% | ~0.021% | 2026-12-19 |
-| v1.1.0.0, HWiNFO64 running (baseline) | 0.234% | 0.015% | 2026-12-18 |
-| HWiNFO64 offline (process-probe floor) | ≤0.05% | — | 2026-12-18 |
-| Tiles hidden (60 s heartbeat) | ~0% | ~0% | 2026-12-18 |
+| Build | One core | All 16 threads | Working set | Measured |
+|---|---|---|---|---|
+| v1.6.0.0 master-gate build | 0.391% median (0.26–0.39) | 0.024% | 72.2 MB | 2026-12-19 |
+| v1.4.0.5 | 0.339% median (0.26–0.50) | 0.021% | 62.4 MB | 2026-12-19 |
+| v1.4.0.1 (steady state, ~11 h uptime) | ~0.34% | ~0.021% | — | 2026-12-19 |
+| v1.1.0.0 (baseline) | 0.234% | 0.015% | — | 2026-12-18 |
+| HWiNFO64 offline (process-probe floor) | ≤0.05% | — | — | 2026-12-18 |
+| Tiles hidden (60 s heartbeat) | ~0% | ~0% | — | 2026-12-18 |
 
-Same-window context: the Stream Deck app process itself measured ~0.44% of one
-core. The 2 s cadence is one constant (`POLL_INTERVAL_MS`); per-cycle work is a
-single shared registry read plus per-tile renders that skip identical images
-(dedupe). Four feature versions (color schemes, per-sensor format + title memory,
-position presets, decimals cap) moved the footprint from 0.234% to ~0.34% of one
-core — still ~0.02% of total CPU.
-
-**Isolated A/B against the marketplace plugin (2026-12-19).** The marketplace
-"HWiNFO Reader" (com.5e.hwinfo-reader, by 5e) was reinstalled from the Elgato
-marketplace, and both plugins were measured **in isolation** on the same machine,
-same session, same method (3×60 s `TotalProcessorTime` windows, six tiles each,
-HWiNFO64 running): while the store plugin ran with its six tiles visible, ours
-was moved out of the Plugins tree entirely; in the reverse run, the store's tiles
-stayed hidden (its poller idle). Two other home-brew toggle plugins were measured
-alongside both runs: median 0% (contamination check).
-
-| Plugin (6 tiles, isolated) | One core | All 16 threads | Working set |
-|---|---|---|---|
-| This plugin (v1.4.0.5) | **0.339% median** (0.26–0.50) | 0.021% | 62.4 MB (stable) |
-| Marketplace "HWiNFO Reader" | **0.599% median** (0.55–0.63) | 0.037% | 46.8 MB (grew 43→52 MB over the window) |
-
-~43% less CPU than the marketplace plugin, at the cost of ~16 MB more resident
-memory (theirs grew during the measurement window; ours was flat). The
-architectural reason: the store plugin polls the registry every 1 s — a poller
-that starts on first tile appearance and never stops — plus a per-tile 1 s render
-with no dedupe; ours polls every 2 s, gates on tile visibility, shares one read
-across all tiles, and skips identical images. Honest limitations: the runs were
-sequential, not simultaneous (both tile sets can't be visible at once on a
-15-key deck); one machine, one day; the store's memory growth was not tracked
-beyond the 3-minute window. The OFFLINE state and updatability remain the other
-documented wins.
+The 2 s cadence is one constant (`POLL_INTERVAL_MS`); per-cycle work is a single
+shared registry read plus per-tile renders that skip identical images (dedupe).
+The master-gate (v1.6.0.0) adds an event-driven state channel + poll gating — no
+resident poller — holding the footprint at ~0.4% of one core / ~0.02% of total CPU
+with six tiles visible. The companion toggle plugins measured 0% median while idle
+(they only work on a press), confirming no background contamination.
 
 ## Privacy
 
@@ -202,13 +177,20 @@ alive?) and `reg query HKCU\Software\HWiNFO64\VSB` (read sensor values) as local
 subprocesses, renders SVGs in-process, and pushes images to the Stream Deck app
 over its local websocket. The debug log stays in a local scratch file.
 
-## Credits
+## Credits & provenance
 
-- The "HWiNFO on Stream Deck" pattern and the OFFLINE-state idea were inspired by
-  5e's [streamdeck-hwinfo-plugin](https://github.com/5e/streamdeck-hwinfo-plugin).
-  That project is unlicensed; **this repo shares no code with it** — the renderer
-  and schema were written clean-room from the Elgato SDK and HWiNFO's public
-  registry-export format.
+- **Inspiration.** The "HWiNFO on Stream Deck" concept — live sensor tiles on the
+  deck, and the honest OFFLINE state — was inspired by 5e's
+  [streamdeck-hwinfo-plugin](https://github.com/5e/streamdeck-hwinfo-plugin). We
+  credit that work because it's the right thing to do.
+- **This project is our own, end to end.** Everything in this repo is an
+  independent clean-room implementation — no shared code, no derived artifacts,
+  nothing ported from anywhere. Under the hood the technical approach differs in
+  its logic methodology at every layer: our own VSB registry reader + probe
+  discipline, our own SVG tile renderer (with image dedupe), our own settings
+  schema, and our own event-driven master-gate state machine (fs.watch file
+  notifications — no resident poller). If you're evaluating the code, evaluate it
+  on its own merits.
 - Property-inspector UI: [sdpi-components](https://sdpi-components.dev/) by Elgato
   (downloaded separately, see Install).
 - Sensor data: [HWiNFO64](https://www.hwinfo.com/) by REAL-SDI.

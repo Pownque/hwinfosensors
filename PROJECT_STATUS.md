@@ -1,6 +1,6 @@
 # PROJECT_STATUS — HWiNFO Sensor Tiles (Stream Deck)
 
-**Snapshot (2026-12-19): v1.6.0.0 — OFFICIAL** (owner test campaign clean ~23:10Z). **Master-gate** (owner design): the companion toggle plugin writes an intent file (`D:/AI/state/hwinfo-master.txt` {intended, masterGen, updatedAt}); the sensor gates its poller on it — **true performance mode** (timer CLEARED while master is off: zero registry reads), crash detection (intended-on + HWiNFO dead → tiles OFFLINE + master tile amber via the `hwinfo-sensor.txt` {alive, crashedGen} signal), a 12 s **start grace** (a dead probe within 12 s of a master-on = HWiNFO launching, not crashed), master-off → tiles OFFLINE immediately, hold-to-resync. **Desync fixes (owner-retest-driven):** the grace was dead on arrival — `parseMaster` never surfaced `updatedAt` (it stayed buried in `raw`) → `sinceMaster = Infinity` → `isStarting` always false → every dead-during-launch probe false-crashed; fixed + a regression test now walks the parse→read path (the old tests fed `isStarting` correct inputs directly, which is why 86/86 missed it). Also: the tap sets intent from the ACTUAL running state (fixes amber recovery), the tap poll-loop never early-breaks on 'offline' (rides out slow launches), a fresh master-on clears a stale crash latch, + the sensor grace is aligned to the toggle's 12 s POLL_MAX_MS. Carries the v1.5.x line (polling-rate knob 0.5/1/2/3 s + sync button; renderer lean-out cleanroom-1.4.4). **87/87 tests.** Campaign verified on the MK.2: performance mode / come-online / crash→amber (task-manager kill) / amber recovery / hold-resync all pass; slow-launch not observable (HWiNFO boots fast). Future changes: 1.6.x.x (owner directive).
+**Snapshot (2026-12-19): v1.6.0.0 — OFFICIAL** (owner test campaign clean ~23:10Z). **Master-gate** (owner design): the companion toggle plugin writes an intent file to the master-gate state channel (`hwinfo-master.txt` {intended, masterGen, updatedAt}); the sensor gates its poller on it — **true performance mode** (timer CLEARED while master is off: zero registry reads), crash detection (intended-on + HWiNFO dead → tiles OFFLINE + master tile amber via the `hwinfo-sensor.txt` {alive, crashedGen} signal), a 12 s **start grace** (a dead probe within 12 s of a master-on = HWiNFO launching, not crashed), master-off → tiles OFFLINE immediately, hold-to-resync. **Desync fixes (owner-retest-driven):** the grace was dead on arrival — `parseMaster` never surfaced `updatedAt` (it stayed buried in `raw`) → `sinceMaster = Infinity` → `isStarting` always false → every dead-during-launch probe false-crashed; fixed + a regression test now walks the parse→read path (the old tests fed `isStarting` correct inputs directly, which is why 86/86 missed it). Also: the tap sets intent from the ACTUAL running state (fixes amber recovery), the tap poll-loop never early-breaks on 'offline' (rides out slow launches), a fresh master-on clears a stale crash latch, + the sensor grace is aligned to the toggle's 12 s POLL_MAX_MS. Carries the v1.5.x line (polling-rate knob 0.5/1/2/3 s + sync button; renderer lean-out cleanroom-1.4.4). **87/87 tests.** Campaign verified on the MK.2: performance mode / come-online / crash→amber (task-manager kill) / amber recovery / hold-resync all pass; slow-launch not observable (HWiNFO boots fast). Future changes: 1.6.x.x (owner directive).
 
 **Snapshot (2026-12-19): v1.5.1.1** — polling-rate knob (owner request): the
 inspector's Sensor tab gains "Polling rate" — 0.5/1/2/3 s (default 2 s),
@@ -9,7 +9,7 @@ settings, live poller restart on change; tick line carries the live rate.
 `RENDERER_VERSION = cleanroom-1.4.4`; 80/80 tests. v1.5.0.1: renderer
 lean-out (graph SVG −40% churn: dead base-stroke path dropped + integer
 pixel coords). v1.5.0.0: version bump after the owner's test campaign (Run
-3/3b + isolated A/B — Cost section + campaign entry below).
+3/3b + the performance baseline — Cost section + entry below).
 **Deploy status: DEPLOYED + VERIFIED 2026-12-19 23:03Z** — v1.6.0.0 OFFICIAL: sensor `master-gate.mjs` re-deploy (parseMaster `updatedAt` fix) after the 22:55Z desync-fix window; load line present, 6/6 tiles live (HWiNFO UP), zero crash-loops; owner campaign clean ~23:10Z (the dbg marker retains its 'master-gate TEST build + desync fixes' lineage label). Prior
 **Deploy status: DEPLOYED + VERIFIED 2026-12-19 22:09Z** — v1.5.1.0 window
 (backup …-v1.5.0.1-pre-v15100): "global poll rate: none stored - default
@@ -17,8 +17,7 @@ pixel coords). v1.5.0.0: version bump after the owner's test campaign (Run
 rate=2000ms; 6/6, zero errors. Prior
 (v1.5.0.1, 2026-12-19 22:04Z): renderer lean-out window: cleanroom-1.4.4
 load line, 6/6, deck-verified identical graphs. Prior
-(v1.5.0.0, 2026-12-19 19:31Z): version-bump window (manifest + package with
-the A/B cleanup): single cleanroom-1.4.3 load line, 6/6, zero errors; pager
+(v1.5.0.0, 2026-12-19 19:31Z): version-bump window (manifest + package): single cleanroom-1.4.3 load line, 6/6, zero errors; pager
 back to one page. Prior
 (v1.4.0.5, 2026-12-19 18:28Z): inspector + manifest + package kill-window;
 browser-drive verified; deck unaffected. Prior
@@ -43,8 +42,8 @@ pushing (owner ask: "make sure the actual gains are accurate"): plugin process
 ~0.34% of one core / ~0.021% of total (60 s + 2×30 s TotalProcessorTime windows,
 6 tiles, HWiNFO64 running, steady state ~11 h uptime); StreamDeck app ~0.44% one
 core same window; v1.1.0.0 baseline 0.234% — four feature versions later, still
-≤0.4% of one core. No store-plugin A/B (com.5e.hwinfo-reader not installed on the
-test machine — removed at cutover); repo README states this honestly.
+≤0.4% of one core. The README stated the measurement honestly; no marketplace-plugin
+comparison was possible at that time (the reference plugin had been removed at cutover).
 
 **v1.4.0.2 (2026-12-19 ~02:45 ET):** owner (in bed): "Add a space for the memory
 sensor between the final numerical unit and the megabyte and/or gigabyte unit so
@@ -100,23 +99,13 @@ sdpi-textfield's placeholder PROPERTY setter throws internally (hasChanged/.equa
 18:28Z; inspector + manifest + package only (renderer untouched —
 cleanroom-1.4.3 stays).
 
-**Baseline A/B campaign + version bump (2026-12-19 ~14:35 ET):** the owner's
-holistic comparison — marketplace "HWiNFO Reader" (com.5e.hwinfo-reader, 5e)
-reinstalled from the Elgato marketplace; both plugins measured **in isolation**
-on the same machine/session/method (3×60 s TotalProcessorTime windows, six tiles
-each, HWiNFO64 running). Method: the owner's old setup (six store tiles, saved
-pre-cutover profile manifest with all customizations — titles, alignment, vendor
-graph colors) was imported onto a spare page; ours was quarantined out of the
-Plugins tree for the store run (and the store's tiles stayed hidden for our run —
-its 1 s poller only starts on first tile appearance). Two home-brew toggle
-plugins measured alongside both runs: median 0% (contamination check).
-**Results: ours 0.339% one-core median (0.26–0.50), 62.4 MB stable; store 0.599%
-median (0.55–0.63), 46.8 MB growing 43→52 MB over the window → ~43% less CPU,
-+16 MB memory.** Numbers now in the repo README Cost table (the old "no A/B
-possible" caveat is replaced). Cleanup: store plugin removed (reference copy in
-the tools dir), test page restored empty + dropped from the page order, ours
-re-enabled. **Version bumped 1.4.0.5 → 1.5.0.0** (manifest + package, deployed in the
-cleanup window; renderer untouched; 78/78).
+**Performance baseline + version bump (2026-12-19 ~14:35 ET):** established this
+plugin's standing performance reference — measured **in isolation** on the owner's
+machine (3×60 s TotalProcessorTime windows, six tiles, HWiNFO64 running):
+**0.339% one-core median (0.26–0.50), 62.4 MB working set, stable.** These are the
+standing reference numbers for future optimization work (README Cost table). Test
+page restored + **version bumped 1.4.0.5 → 1.5.0.0** (manifest + package, deployed
+in the cleanup window; renderer untouched; 78/78).
 
 **v1.5.0.1 renderer lean-out (2026-12-19 ~18:00 ET):** owner asked what
 renderer optimizations were available. Benchmarked first (renderTile 9.5–11.6

@@ -3,9 +3,9 @@
 // bin/tile-render.mjs so the property inspector can render live previews.
 //
 // WHY: the inspector is a plain webview page; classic <script> tags load there
-// reliably (sdpi-components.js is classic — the 5e store plugin's inspector
-// proves the pattern), while ES-module imports from the app's inspector
-// context are not guaranteed. This generator keeps ONE source of truth:
+// reliably (sdpi-components.js itself is classic), while ES-module imports from
+// the app's inspector context are not guaranteed. This generator keeps ONE
+// source of truth:
 // strip `export` keywords, wrap in a strict IIFE, attach the module's export
 // surface as globalThis.TileRender.
 //

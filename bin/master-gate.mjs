@@ -2,13 +2,13 @@
 // (SENSOR side). NO SDK / NO filesystem side effects in here — plugin.js does
 // the IO; these functions are pure so they are unit-testable.
 //
-// The sensor plugin READS D:/AI/state/hwinfo-master.txt {intended, masterGen}
+// The sensor plugin READS the channel's hwinfo-master.txt {intended, masterGen}
 // (written by the master-toggle plugin) to gate its polling: no heartbeat and
 // no probes while the master is intended OFF ("true performance mode", owner
-// 2026-12-19). The sensor plugin WRITES D:/AI/state/hwinfo-sensor.txt
-// {alive, crashedGen} (watched by the toggle plugin): on a crash — intended ON
-// but HWiNFO dead — it bumps crashedGen so the toggle repaints its master tile
-// amber (offline).
+// 2026-12-19). The sensor plugin WRITES hwinfo-sensor.txt {alive, crashedGen}
+// (watched by the toggle plugin): on a crash — intended ON but HWiNFO dead — it
+// bumps crashedGen so the toggle repaints its master tile amber (offline). The
+// channel location is portable (see plugin.js STATE_DIR).
 
 export function parseMaster(text) {
   try {

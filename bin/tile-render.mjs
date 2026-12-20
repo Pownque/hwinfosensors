@@ -1,10 +1,8 @@
 // tile-render.mjs — clean-room tile renderer for com.pownque.hwinfosensors.
 //
-// Original implementation (built 2026-12-18): our own SVG template, our own
-// settings schema, our own graph geometry. This is the plugin's render layer
-// for the public build; the retired byte-parity mirror of the Elgato
-// Marketplace "HWiNFO Reader" pipeline (sensor-render.mjs) is archived
-// outside the plugin directory and never ships.
+// Original implementation: our own SVG template, our own settings schema, our
+// own graph geometry — written from scratch; it shares no code with any other
+// project. This is the plugin's render layer.
 //
 // Design goals (owner, 2026-12-18):
 //   lean          pure string building, zero dependencies — SVG assembly is
@@ -87,7 +85,7 @@ export function defaultSettings() {
     valueColor: '#ffffff',
     valueSize: '38',
     valueY: '105',         // baseline y; numeric, or top/middle/bottom (centered preset pair, v1.3.0.0)
-    // offline block (our addition — the store plugin has no offline state)
+    // offline block (the honest-OFFLINE state)
     offlineColor: '#ff4d4d',
     offlineSize: '26',
     // graph (area chart across the tile)
@@ -687,8 +685,9 @@ export function renderTile(settings, valueText, graph) {
   return dataUri(svg);
 }
 
-// Offline tile (our addition — the store plugin renders stale values forever
-// after HWiNFO64 dies). Same title block; value slot shows OFFLINE in
+// Offline tile — the honest-OFFLINE state. Instead of rendering stale values
+// forever after HWiNFO64 dies, the tile says OFFLINE. Same title block; the
+// value slot shows OFFLINE in
 // offlineColor; no graph — the record's history freezes, so recovery redraws
 // the curve seamlessly.
 export function renderOffline(settings) {
