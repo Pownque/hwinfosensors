@@ -108,6 +108,15 @@ Select a tile and open its property inspector (gear icon). Four tabs:
 Every change persists per tile immediately; the preview at the top of the
 inspector shows exactly what the deck will render.
 
+**Moving to another machine?** A tile is bound to the exact sensor *label* it was
+configured with, and labels come from HWiNFO64 on that PC. Move a profile to a
+system with different hardware — or different HWiNFO sensor labeling — and the
+old labels won't resolve, so affected tiles show **ERROR** until you re-pick
+their sensor from the dropdown. This is deliberate: ERROR/OFFLINE beats painting
+a stale or wrong number. Re-picking is a few clicks per tile; per-sensor format
+and title memory are keyed to the label, so choosing the same label again
+restores them — a genuinely new sensor starts from its family defaults.
+
 ## Settings schema
 
 All settings are strings (the app's settings transport; the profile manifest may
