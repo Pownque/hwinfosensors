@@ -13,6 +13,8 @@ with a live preview rendered by the production renderer as you tweak.
 Built on the official [@elgato/streamdeck](https://www.npmjs.com/package/@elgato/streamdeck)
 SDK v3. **No network access, ever** — all data is read locally from the registry.
 
+![HWiNFO tiles on the deck template — live values with rolling graph traces, the master tile, and the honest OFFLINE state](preview-tiles.png)
+
 > **Status: v1.6.0.0** (first public push 2026-12-19; the owner's master-gate
 > test campaign came back clean 2026-12-19 — performance mode, crash→amber,
 > amber recovery, hold-resync all verified on the MK.2; see Cost +
