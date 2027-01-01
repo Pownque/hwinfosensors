@@ -91,7 +91,7 @@ function log(msg, level) {
     else if (streamDeck.logger && streamDeck.logger.info) streamDeck.logger.info(msg);
   } catch (e) { /* logging must never break the plugin */ }
 }
-dbg('=== hwinfosensors plugin module loaded (renderer ' + RENDERER_VERSION + ', master-gate TEST build + desync fixes) ===');
+dbg('=== hwinfosensors plugin module loaded (renderer ' + RENDERER_VERSION + ', intel-gpu TEST build) ===');
 
 // --- process check: is HWiNFO64 running? true | false | null (unknown) ---
 const TASK_RE = /HWiNFO64\.EXE/i;

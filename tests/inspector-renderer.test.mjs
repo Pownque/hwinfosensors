@@ -63,7 +63,7 @@ test('classic build exposes the same export surface as the ESM module', () => {
 
 test('classic build reports the same renderer version', () => {
   assert.equal(classic.RENDERER_VERSION, esm.RENDERER_VERSION);
-  assert.equal(classic.RENDERER_VERSION, 'cleanroom-1.4.4');
+  assert.equal(classic.RENDERER_VERSION, 'cleanroom-1.4.5');
 });
 
 for (const kind of ['mem', 'default', 'nograph']) {
@@ -114,6 +114,20 @@ test('color-scheme surface agrees (ESM <-> classic)', () => {
   const gpuOut = '    DriverDesc    REG_SZ    NVIDIA GeForce RTX 5090\r\n';
   assert.deepEqual(rt(classic.parseGpuVendors(gpuOut)), rt(esm.parseGpuVendors(gpuOut)));
   assert.equal(classic.parseCpuVendor('VendorIdentifier    REG_SZ    AuthenticAMD'), 'amd');
+  // v1.6.1.0: Intel GPU paths agree across realms too
+  const vi = { cpuVendor: 'intel', gpuVendors: ['intel'] };
+  const vm = { cpuVendor: null, gpuVendors: ['intel', 'nvidia'] };
+  for (const [label, vendors] of [['GPU Temperature', vi], ['GPU Memory Usage', vi],
+                                  ['Total CPU Usage', vi], ['GPU Temperature', vm],
+                                  ['GPU (Intel Arc A770)', vm]]) {
+    assert.deepEqual(rt(classic.classifySensor(label, vendors)), rt(esm.classifySensor(label, vendors)), label);
+  }
+  assert.equal(classic.classifySensor('GPU Temperature', vi).scheme, 'intel-gpu');
+  assert.deepEqual(rt(classic.schemePatch('intel-gpu')), rt(esm.schemePatch('intel-gpu')));
+  assert.equal(classic.applyScheme(esm.defaultSettings(), 'intel-gpu').graphHighlightColor,
+               esm.applyScheme(esm.defaultSettings(), 'intel-gpu').graphHighlightColor);
+  const intelOut = '    DriverDesc    REG_SZ    Intel(R) Arc(TM) Arc A770 Graphics\r\n';
+  assert.deepEqual(rt(classic.parseGpuVendors(intelOut)), rt(esm.parseGpuVendors(intelOut)));
 });
 
 test('generated file on disk is fresh (staleness gate)', () => {

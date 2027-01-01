@@ -346,9 +346,9 @@ test('settingsFromSettingsPush: flat payload passes through; wrapper-without-set
 
 // ------------------------------------------------------ color schemes (v1.2.0.0)
 
-test('COLOR_SCHEMES: five owner-specified palettes, valid hex, deck-matching values', () => {
+test('COLOR_SCHEMES: six palettes, valid hex, deck-matching values', () => {
   assert.deepEqual(Object.keys(COLOR_SCHEMES).sort(),
-    ['amd-cpu', 'amd-gpu', 'intel-cpu', 'memory', 'nvidia-gpu']);
+    ['amd-cpu', 'amd-gpu', 'intel-cpu', 'intel-gpu', 'memory', 'nvidia-gpu']);
   const hex = /^#[0-9a-f]{6}$/i;
   for (const [key, c] of Object.entries(COLOR_SCHEMES)) {
     assert.match(c.graphColor, hex, `${key}.graphColor`);
@@ -368,6 +368,15 @@ test('COLOR_SCHEMES: five owner-specified palettes, valid hex, deck-matching val
   // (AMD CPU + AMD GPU users distinguish tiles by color alone).
   assert.notEqual(COLOR_SCHEMES['amd-gpu'].graphColor, COLOR_SCHEMES['amd-cpu'].graphColor);
   assert.notEqual(COLOR_SCHEMES['amd-gpu'].graphHighlightColor, COLOR_SCHEMES['amd-cpu'].graphHighlightColor);
+  // v1.6.1.0: Intel GPU palette — PROPOSED (owner veto pending; he judges
+  // color on the physical deck). Pinned like the rest so any change is a
+  // deliberate act. Intel brand blue #0071C5 line on a dark azure fill,
+  // distinct from the Intel-CPU light blue (same-family-different-shade
+  // pattern as AMD CPU vs AMD GPU).
+  assert.equal(COLOR_SCHEMES['intel-gpu'].graphColor, '#002f51');
+  assert.equal(COLOR_SCHEMES['intel-gpu'].graphHighlightColor, '#0071c5');
+  assert.notEqual(COLOR_SCHEMES['intel-gpu'].graphColor, COLOR_SCHEMES['intel-cpu'].graphColor);
+  assert.notEqual(COLOR_SCHEMES['intel-gpu'].graphHighlightColor, COLOR_SCHEMES['intel-cpu'].graphHighlightColor);
 });
 
 test('classifySensor: the owner\'s seven VSB labels with his detected vendors', () => {
@@ -386,16 +395,24 @@ test('classifySensor: the owner\'s seven VSB labels with his detected vendors', 
 test('classifySensor: Intel box, AMD-only GPU box, label hints, no detection', () => {
   const intel = { cpuVendor: 'intel', gpuVendors: ['intel'] };
   assert.equal(classifySensor('Total CPU Usage', intel).scheme, 'intel-cpu');
-  // Intel GPU: category detected, no palette defined => no scheme (never guess)
+  // v1.6.1.0: Intel GPU HAS a palette (Intel brand blue) => intel-gpu scheme
   const c = classifySensor('GPU Temperature', intel);
   assert.equal(c.category, 'gpu');
-  assert.equal(c.scheme, null);
+  assert.equal(c.vendor, 'intel');
+  assert.equal(c.scheme, 'intel-gpu');
   const amdOnly = { cpuVendor: 'intel', gpuVendors: ['amd'] };
   assert.equal(classifySensor('GPU Temperature', amdOnly).scheme, 'amd-gpu');
   assert.equal(classifySensor('GPU D3D Usage', amdOnly).scheme, 'amd-gpu');
   // Label vendor hints beat system detection
   assert.equal(classifySensor('CPU (Ryzen 7 9800X3D)', { cpuVendor: 'intel', gpuVendors: [] }).scheme, 'amd-cpu');
   assert.equal(classifySensor('GPU (Radeon RX 7900 XTX)', { cpuVendor: null, gpuVendors: ['nvidia'] }).scheme, 'amd-gpu');
+  // v1.6.1.0: Intel GPU label hints (Arc discrete / Iris / UHD)
+  assert.equal(classifySensor('GPU (Intel Arc A770)', { cpuVendor: null, gpuVendors: [] }).scheme, 'intel-gpu');
+  assert.equal(classifySensor('GPU (Intel(R) Iris(TM) Xe Graphics)', { cpuVendor: null, gpuVendors: [] }).scheme, 'intel-gpu');
+  // Multi-GPU: discrete vendor wins for generic labels (nvidia > amd > intel)
+  assert.equal(classifySensor('GPU Temperature', { cpuVendor: null, gpuVendors: ['intel', 'nvidia'] }).scheme, 'nvidia-gpu');
+  assert.equal(classifySensor('GPU Temperature', { cpuVendor: null, gpuVendors: ['intel', 'amd'] }).scheme, 'amd-gpu');
+  assert.equal(classifySensor('GPU Memory Usage', { cpuVendor: null, gpuVendors: ['intel'] }).scheme, 'intel-gpu');
   // No detection at all => no scheme; unknown category => nothing
   assert.equal(classifySensor('Total CPU Usage', { cpuVendor: null, gpuVendors: [] }).scheme, null);
   assert.equal(classifySensor('GPU Temperature', {}).scheme, null);
@@ -417,6 +434,21 @@ test('parseCpuVendor / parseGpuVendors: real reg.exe output shapes', () => {
   assert.deepEqual(parseGpuVendors(gpuOut), ['amd', 'nvidia']);
   assert.deepEqual(parseGpuVendors(''), []);
   assert.deepEqual(parseGpuVendors('    DriverDesc    REG_SZ    Intel(R) UHD Graphics\r\n'), ['intel']);
+  // v1.6.1.0: Intel Arc discrete + Iris integrated DriverDesc shapes
+  assert.deepEqual(parseGpuVendors('    DriverDesc    REG_SZ    Intel(R) Arc(TM) Arc A770 Graphics\r\n'), ['intel']);
+  assert.deepEqual(parseGpuVendors('    DriverDesc    REG_SZ    Intel(R) Iris(TM) Xe Graphics\r\n'), ['intel']);
+  // Multi-GPU: Intel iGPU + NVIDIA dGPU (registry order preserved)
+  const intelNvidia = '    DriverDesc    REG_SZ    Intel(R) UHD Graphics 770\r\n' +
+    '    DriverDesc    REG_SZ    NVIDIA GeForce RTX 5090\r\n';
+  assert.deepEqual(parseGpuVendors(intelNvidia), ['intel', 'nvidia']);
+  // iGPU + Arc dGPU (both Intel) dedupe to one 'intel'
+  const dualIntel = '    DriverDesc    REG_SZ    Intel(R) UHD Graphics 770\r\n' +
+    '    DriverDesc    REG_SZ    Intel(R) Arc(TM) Arc A750 Graphics\r\n';
+  assert.deepEqual(parseGpuVendors(dualIntel), ['intel']);
+  // Intel + AMD mixed (registry order)
+  const intelAmd = '    DriverDesc    REG_SZ    AMD Radeon(TM) Graphics\r\n' +
+    '    DriverDesc    REG_SZ    Intel(R) Arc(TM) Arc A770 Graphics\r\n';
+  assert.deepEqual(parseGpuVendors(intelAmd), ['amd', 'intel']);
 });
 
 test('normalizeSettings: legacy settings keep manual colors; fresh tiles get auto', () => {
@@ -434,6 +466,7 @@ test('normalizeSettings: legacy settings keep manual colors; fresh tiles get aut
 test('schemePatch / applyScheme: pure, pinning, unknown scheme => null', () => {
   const base = defaultSettings();
   assert.deepEqual(schemePatch('amd-cpu'), { graphColor: '#510e00', graphHighlightColor: '#9e2000' });
+  assert.deepEqual(schemePatch('intel-gpu'), { graphColor: '#002f51', graphHighlightColor: '#0071c5' });   // v1.6.1.0
   assert.equal(schemePatch('nope'), null);
   const out = applyScheme(base, 'memory');
   assert.equal(out.graphColor, '#3f0051');
@@ -443,6 +476,10 @@ test('schemePatch / applyScheme: pure, pinning, unknown scheme => null', () => {
   assert.equal(base.graphColor, '#14532d');   // input untouched
   assert.equal(base.colorScheme, 'auto');
   assert.equal(applyScheme(base, 'nope'), null);
+  const ig = applyScheme(base, 'intel-gpu');                 // v1.6.1.0 pin path
+  assert.equal(ig.graphColor, '#002f51');
+  assert.equal(ig.graphHighlightColor, '#0071c5');
+  assert.equal(ig.colorScheme, 'intel-gpu');
 });
 
 test('defaultSettings carries colorScheme auto (fresh tiles get vendor-aware defaults)', () => {
@@ -456,6 +493,15 @@ test('scheme-applied tile renders with the palette colors in the SVG', () => {
   const svg = decodeDataUri(renderTile(s, '60\u00B0C', warmed(60, 0, 100)));
   assert.ok(svg.includes('#005128'));
   assert.ok(svg.includes('#2fb000'));
+});
+
+test('intel-gpu scheme tile renders with the Intel-blue palette in the SVG (v1.6.1.0)', () => {
+  const s = applyScheme(defaultSettings(), 'intel-gpu');
+  s.sensor = 'GPU Temperature';
+  s.title = 'Temp';
+  const svg = decodeDataUri(renderTile(s, '60\u00B0C', warmed(60, 0, 100)));
+  assert.ok(svg.includes('#002f51'));
+  assert.ok(svg.includes('#0071c5'));
 });
 
 // ------------------------------------------------- text position presets (v1.3.0.0)

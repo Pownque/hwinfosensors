@@ -34,7 +34,7 @@
 // No SDK / no child_process here: pure functions, unit-testable in isolation
 // (tests/tile-render.test.mjs — run `node --test tests/` from the plugin dir).
 
-const RENDERER_VERSION = 'cleanroom-1.4.4';
+const RENDERER_VERSION = 'cleanroom-1.4.5';
 const TILE = 144;
 const GRAPH_SAMPLES = 73; // ~2.4 min of history at the 2 s poll cadence
 
@@ -152,11 +152,18 @@ function settingsFromSettingsPush(payload) {
 // colors (profile manifest 2026-12-18); AMD-GPU is the same dark-fill/bright-
 // line recipe hue-shifted to crimson; Intel-CPU uses the owner-approved light
 // blue (#4da6ff, the HWiNFO-toggle blue) on a dark navy fill.
+// Intel-GPU (v1.6.1.0, 2027-01-01): Intel brand blue #0071C5 as the line on a
+// dark azure fill (#002f51 — same max-channel-0x51 recipe as every other fill)
+// and distinct from the Intel-CPU light blue via the same AMD-CPU/AMD-GPU
+// "same family, different shade" pattern. PROPOSED palette: owner veto pending
+// (he judges color on the physical deck); pinned in tests so any change is a
+// deliberate act.
 const COLOR_SCHEMES = {
   'intel-cpu':  { label: 'Intel CPU',  graphColor: '#002851', graphHighlightColor: '#4da6ff' },
   'amd-cpu':    { label: 'AMD CPU',    graphColor: '#510e00', graphHighlightColor: '#9e2000' },
   'nvidia-gpu': { label: 'NVIDIA GPU', graphColor: '#005128', graphHighlightColor: '#2fb000' },
   'amd-gpu':    { label: 'AMD GPU',    graphColor: '#510014', graphHighlightColor: '#9e0030' },
+  'intel-gpu':  { label: 'Intel GPU',  graphColor: '#002f51', graphHighlightColor: '#0071c5' },
   'memory':     { label: 'Memory',     graphColor: '#3f0051', graphHighlightColor: '#9e009e' },
 };
 
@@ -166,6 +173,11 @@ const COLOR_SCHEMES = {
 //   GPU(s): display-adapter class DriverDesc entries (multi-GPU => one vendor
 //           per adapter, registry order — e.g. ['amd', 'nvidia'] on a Ryzen box
 //           with a Radeon iGPU + an RTX dGPU)
+//           Intel adapters carry the 'intel' token in every DriverDesc — Arc
+//           discrete ('Intel(R) Arc(TM) ...'), integrated ('Intel(R) UHD
+//           Graphics ...', 'Intel(R) Iris(TM) ...') — so the one substring
+//           check recognizes them all; an iGPU + Arc dGPU pair dedupes to a
+//           single 'intel' (v1.6.1.0).
 function parseCpuVendor(regOutput) {
   const m = /VendorIdentifier\s+REG_SZ\s+(\S+)/i.exec(String(regOutput ?? ''));
   if (!m) return null;
@@ -215,6 +227,7 @@ function classifySensor(label, vendors) {
   } else {
     if (/geforce|rtx|gtx|quadro|nvidia/.test(lower)) vendor = 'nvidia';
     else if (/radeon|\brx\s?\d|\bamd\b/.test(lower)) vendor = 'amd';
+    else if (/intel|\barc\b|\biris\b|\buhd\b/.test(lower)) vendor = 'intel';   // v1.6.1.0
     else {
       const list = Array.isArray(v.gpuVendors) ? v.gpuVendors : [];
       vendor = list.includes('nvidia') ? 'nvidia'
@@ -227,7 +240,9 @@ function classifySensor(label, vendors) {
   let scheme = null;
   if (category === 'memory') scheme = 'memory';
   else if (vendor) scheme = vendor + '-' + category;   // 'amd-cpu', 'nvidia-gpu', ...
-  // Intel GPUs have no palette in the owner-specified set => scheme stays null.
+  // Unknown vendor-category combos have no palette => scheme stays null (never
+  // guess). Every recognized combo has one as of v1.6.1.0, Intel GPU included;
+  // the guard stays for future gaps.
   if (scheme && !COLOR_SCHEMES[scheme]) scheme = null;
   return { category, vendor, scheme };
 }
